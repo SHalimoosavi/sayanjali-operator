@@ -80,6 +80,8 @@ dependencies {
     implementation("dev.rikka.shizuku:provider:13.1.5")
     // Offline wake word (Vosk small Chinese model downloaded on first use).
     implementation("com.alphacephei:vosk-android:0.3.75")
+    // On-device OCR fallback for apps that hide their accessibility tree (WeChat).
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

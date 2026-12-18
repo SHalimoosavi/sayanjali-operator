@@ -12,6 +12,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.ToneGenerator
@@ -21,6 +26,11 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
+import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import org.json.JSONObject
@@ -44,7 +54,9 @@ import run.freefall.android.core.WireCommand
 import run.freefall.android.core.parseEndpoint
 import java.io.ByteArrayOutputStream
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
@@ -131,6 +143,8 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
     private var lastElementFrameW = 0
     private var lastElementFrameH = 0
     private var lastElementLogAt = 0L
+    private val ocrLock = Any()
+    private var ocrRecognizer: TextRecognizer? = null
     @Volatile private var shizukuCaptureRunning = false
     private var shizukuCaptureThread: Thread? = null
     private var lastFrameW = 1
@@ -577,6 +591,10 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
             executor = null
             elementsEnabled = false
             elementTables.clear()
+            synchronized(ocrLock) {
+                runCatching { ocrRecognizer?.close() }
+                ocrRecognizer = null
+            }
             synchronized(frames) { frames.clear() }
             brainLabel = "Idle"
             brainDetail = null
@@ -1542,19 +1560,165 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
             frames.put(frameSeq, Mapping(doubleArrayOf(0.0, 0.0, screenW.toDouble(), screenH.toDouble()), width, height))
             frameSeq
         }
-        c.sendFrame(seq, jpeg, width, height, captured, scale)
-        if (elementsEnabled) sendElementTable(c, seq, width, height)
+        if (elementsEnabled) {
+            val prep = prepareElementTable(width, height, jpeg)
+            val outJpeg = if (prep != null && prep.source == "OCR" && prep.list.isNotEmpty()) {
+                drawOcrMarks(jpeg, prep.list)
+            } else {
+                jpeg
+            }
+            c.sendFrame(seq, outJpeg, width, height, captured, scale)
+            if (prep != null) sendPreparedElements(c, seq, width, height, prep)
+        } else {
+            c.sendFrame(seq, jpeg, width, height, captured, scale)
+        }
     }
 
-    private fun sendElementTable(c: BrainClient, seq: Int, width: Int, height: Int) {
-        val svc = FreefallAccessibilityService.instance ?: return
-        if (lastFrontmostBundle != null && lastFrontmostBundle in prefs.blockedApps) return
-        val (list, truncated) = try {
-            svc.collectElementTable(screenW, screenH, width, height)
+    /** On-device Chinese/English OCR -> numbered elements when the app hides its AX tree (WeChat). */
+    private fun ocrElements(jpeg: ByteArray, width: Int, height: Int): List<ElementEntry> {
+        val bmp = try {
+            BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
         } catch (_: Throwable) {
-            return
+            null
+        } ?: return emptyList()
+        try {
+            val result: Text?
+            val latch = CountDownLatch(1)
+            var got: Text? = null
+            synchronized(ocrLock) {
+                val rec = ocrRecognizer ?: TextRecognition.getClient(
+                    ChineseTextRecognizerOptions.Builder().build(),
+                ).also { ocrRecognizer = it }
+                val image = InputImage.fromBitmap(bmp, 0)
+                rec.process(image)
+                    .addOnSuccessListener { t -> got = t; latch.countDown() }
+                    .addOnFailureListener { latch.countDown() }
+                if (!latch.await(1800, TimeUnit.MILLISECONDS)) return emptyList()
+            }
+            result = got ?: return emptyList()
+            val sx = width.toDouble() / bmp.width.coerceAtLeast(1)
+            val sy = height.toDouble() / bmp.height.coerceAtLeast(1)
+            data class Box(val text: String, val x: Int, val y: Int, val w: Int, val h: Int)
+            val boxes = ArrayList<Box>()
+            for (block in result.textBlocks) {
+                for (line in block.lines) {
+                    val text = line.text.trim().replace(Regex("\\s+"), " ")
+                    if (text.isEmpty() || text.length > 120) continue
+                    val r = line.boundingBox ?: continue
+                    val fx = (r.left * sx).roundToInt().coerceAtLeast(0)
+                    val fy = (r.top * sy).roundToInt().coerceAtLeast(0)
+                    val fw = (r.width() * sx).roundToInt().coerceAtLeast(1)
+                    val fh = (r.height() * sy).roundToInt().coerceAtLeast(1)
+                    if (fw * fh < 16) continue
+                    val cx = fx + fw / 2
+                    val cy = fy + fh / 2
+                    if (cx !in 0 until width || cy !in 0 until height) continue
+                    boxes.add(Box(text, fx, fy, fw, fh))
+                }
+            }
+            boxes.sortWith(compareBy<Box> { it.y }.thenBy { it.x })
+            return boxes.take(90).mapIndexed { i, b ->
+                ElementEntry(
+                    n = i + 1, role = "text", title = b.text,
+                    x = b.x, y = b.y, w = b.w, h = b.h,
+                )
+            }
+        } catch (_: Throwable) {
+            return emptyList()
+        } finally {
+            runCatching { bmp.recycle() }
+        }
+    }
+
+    private data class PreparedTable(
+        val list: List<ElementEntry>,
+        val truncated: Boolean,
+        val source: String,
+        val pkg: String?,
+    )
+
+    private fun prepareElementTable(width: Int, height: Int, jpeg: ByteArray): PreparedTable? {
+        val svc = FreefallAccessibilityService.instance ?: return null
+        if (lastFrontmostBundle != null && lastFrontmostBundle in prefs.blockedApps) return null
+        var source = "AX"
+        var truncated: Boolean
+        var list: List<ElementEntry>
+        try {
+            val (axList, axTrunc) = svc.collectElementTable(screenW, screenH, width, height)
+            list = axList
+            truncated = axTrunc
+        } catch (_: Throwable) {
+            return null
+        }
+        val useful = list.count {
+            !it.title.isNullOrBlank() || !it.label.isNullOrBlank() || !it.placeholder.isNullOrBlank() ||
+                !it.id.isNullOrBlank() || it.role == "textfield"
+        }
+        if (list.isEmpty() || useful == 0) {
+            val ocr = ocrElements(jpeg, width, height)
+            if (ocr.isNotEmpty()) {
+                list = ocr
+                truncated = false
+                source = "OCR"
+            }
         }
         val pkg = svc.lastElementPackage ?: svc.currentPackageName()
+        return PreparedTable(list, truncated, source, pkg)
+    }
+
+    /** Set-of-Marks: draw numbered boxes on the screenshot sent to the model for OCR elements. */
+    private fun drawOcrMarks(jpeg: ByteArray, entries: List<ElementEntry>): ByteArray {
+        val src = try { BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) } catch (_: Throwable) { null } ?: return jpeg
+        val bmp = try { src.copy(Bitmap.Config.ARGB_8888, true) } catch (_: Throwable) { null }
+        src.recycle()
+        if (bmp == null) return jpeg
+        try {
+            val canvas = Canvas(bmp)
+            val sx = bmp.width.toDouble() / lastFrameW.coerceAtLeast(1)
+            val sy = bmp.height.toDouble() / lastFrameH.coerceAtLeast(1)
+            val textSize = (bmp.width / 38f).coerceAtLeast(14f)
+            val box = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                color = Color.rgb(255, 64, 64)
+                strokeWidth = (bmp.width / 360f).coerceAtLeast(2f)
+            }
+            val tagBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                color = Color.argb(215, 235, 40, 40)
+            }
+            val tagText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                this.textSize = textSize
+                typeface = Typeface.DEFAULT_BOLD
+            }
+            for (e in entries) {
+                val l = e.x * sx.toFloat()
+                val t = e.y * sy.toFloat()
+                val r = (e.x + e.w) * sx.toFloat()
+                val b = (e.y + e.h) * sy.toFloat()
+                canvas.drawRect(l, t, r, b, box)
+                val label = e.n.toString()
+                val tw = tagText.measureText(label)
+                val th = textSize
+                val ty = (t - 2f).coerceAtLeast(th)
+                canvas.drawRect(l, ty - th, l + tw + 4f, ty + 3f, tagBg)
+                canvas.drawText(label, l + 2f, ty, tagText)
+            }
+            val out = ByteArrayOutputStream()
+            if (!bmp.compress(Bitmap.CompressFormat.JPEG, 70, out)) return jpeg
+            return out.toByteArray()
+        } catch (_: Throwable) {
+            return jpeg
+        } finally {
+            runCatching { bmp.recycle() }
+        }
+    }
+
+    private fun sendPreparedElements(c: BrainClient, seq: Int, width: Int, height: Int, prep: PreparedTable) {
+        val list = prep.list
+        val pkg = prep.pkg
+        val truncated = prep.truncated
+        val source = prep.source
         val sig = buildString {
             append(pkg).append('|').append(width).append('x').append(height).append('|')
             for (e in list) {
@@ -1587,7 +1751,7 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
                     "#${e.n} ${e.role} ${(e.title ?: e.label ?: "").take(14)}".trim()
                 }
                 AgentBus.log(
-                    "元素表 $tableId（${pkg ?: "?"}，${list.size} 项${if (truncated) "+" else ""}）：$sample",
+                    "元素表 $tableId（$source，${pkg ?: "?"}，${list.size} 项${if (truncated) "+" else ""}）：$sample",
                 )
             }
         }
