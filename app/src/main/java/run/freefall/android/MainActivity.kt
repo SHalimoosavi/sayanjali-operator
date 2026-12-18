@@ -94,6 +94,7 @@ class MainActivity : Activity(), AgentBus.Listener {
     private lateinit var openrouterInput: EditText
     private lateinit var openaiInput: EditText
     private lateinit var deepseekInput: EditText
+    private lateinit var mimoInput: EditText
     private lateinit var extraEnvInput: EditText
     private lateinit var maxTurnsInput: EditText
     private lateinit var confirmCheck: CheckBox
@@ -186,6 +187,7 @@ class MainActivity : Activity(), AgentBus.Listener {
         prefs.openrouterKey = openrouterInput.text.toString()
         prefs.openaiKey = openaiInput.text.toString()
         prefs.deepseekKey = deepseekInput.text.toString()
+        prefs.mimoKey = mimoInput.text.toString()
         prefs.extraEnv = extraEnvInput.text.toString()
         prefs.maxTurns = (maxTurnsInput.text.toString().trim().toIntOrNull() ?: 0).coerceIn(0, 9999)
         prefs.confirmations = confirmCheck.isChecked
@@ -498,7 +500,10 @@ class MainActivity : Activity(), AgentBus.Listener {
             addView(fieldLabel("DEEPSEEK_API_KEY"))
             deepseekInput = field(prefs.deepseekKey, "sk-…（配 DeepSeek：provider 填 deepseek:deepseek-flash）", secret = true)
             addView(deepseekInput)
-            addView(textView("DeepSeek 示例：provider=deepseek:deepseek-flash，decider=local（或 structured:deepseek:deepseek-flash），stt=deepseek:asr。deepseek-v4-pro 是纯文本模型，不能看屏幕。", 11f, MUTED).apply {
+            addView(fieldLabel("MIMO_API_KEY"))
+            mimoInput = field(prefs.mimoKey, "sk-…（配 MiMo：provider 填 mimo:mimo-v2.6-flash）", secret = true)
+            addView(mimoInput)
+            addView(textView("示例：MiMo 用 provider=mimo:mimo-v2.6-flash（全模态、支持看图；也可填 mimo:mimo-v2.6-pro），默认地址 https://api.xiaomimimo.com/v1。DeepSeek 用 provider=deepseek:deepseek-flash，decider=local（或 structured:deepseek:deepseek-flash），stt=deepseek:asr。", 11f, MUTED).apply {
                 setPadding(0, d(6), 0, 0)
             })
             addView(fieldLabel("其他环境变量（每行 KEY=VALUE，可选）"))

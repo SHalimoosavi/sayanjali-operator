@@ -95,6 +95,10 @@ class Prefs(context: Context) {
         get() = getSecret("deepseek_key")
         set(v) = setSecret("deepseek_key", v)
 
+    var mimoKey: String
+        get() = getSecret("mimo_key")
+        set(v) = setSecret("mimo_key", v)
+
     var extraEnv: String
         get() = sp.getString("extra_env", "") ?: ""
         set(v) = sp.edit().putString("extra_env", v.trim()).apply()

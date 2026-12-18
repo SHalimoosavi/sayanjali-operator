@@ -57,7 +57,7 @@ JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home \
 - **日志**：实时客户端/brain 日志（也写入 `files/freefall.log`）。
 
 1. 安装 APK。在 **权限** Tab 授权：麦克风、Freehand 无障碍（与 GKD 等其它无障碍服务可同时开启；Android 13+ 侧载安装需先在 系统设置 → 应用 → Freehand → ⋮ 允许受限设置）、通知（可选）、悬浮窗（仅在使用气泡/确认条/绘图时需要）；要用 `sms` / `brightness` 时再授权短信 / 修改系统设置。
-2. 在 **设置** 填入模型：例如 DeepSeek：`provider=deepseek:deepseek-flash`（支持视觉）、`decider=local`、`stt=deepseek:asr`、`DEEPSEEK_API_KEY=…`。保持 Brain 地址 `ws://127.0.0.1:8765/v1/session`。
+2. 在 **设置** 填入模型：例如 DeepSeek：`provider=deepseek:deepseek-flash`（支持视觉）、`decider=local`、`stt=deepseek:asr`、`DEEPSEEK_API_KEY=…`；或小米 MiMo：`provider=mimo:mimo-v2.6-flash`（全模态视觉，也支持 `mimo:mimo-v2.6-pro`）、`MIMO_API_KEY=…`（内置 OpenAI 兼容地址 `https://api.xiaomimimo.com/v1`）。保持 Brain 地址 `ws://127.0.0.1:8765/v1/session`。
 3. 回到 **运行** 点 **开始**：
    - 无障碍服务已连接时直接用 AccessibilityService 的 `takeScreenshot`（Android 11+）截图，跳过录屏授权弹窗（借鉴 MuseDive）；
    - 否则已授权 Shizuku 时用 Shizuku UiAutomation 截图；
