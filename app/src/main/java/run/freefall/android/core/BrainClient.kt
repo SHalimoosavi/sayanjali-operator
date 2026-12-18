@@ -256,6 +256,30 @@ class BrainClient(
         sendRaw("computer.command.results", JSONObject().put("results", arr))
     }
 
+    fun sendElements(
+        tableId: String,
+        frameSeq: Int,
+        width: Int,
+        height: Int,
+        elements: List<ElementEntry>,
+        truncated: Boolean,
+        unchanged: Boolean,
+    ) {
+        val data = JSONObject()
+            .put("table", tableId)
+            .put("frame_seq", frameSeq)
+            .put("frame", JSONArray().put(width).put(height))
+        if (unchanged) {
+            data.put("unchanged", true)
+        } else {
+            val arr = JSONArray()
+            for (e in elements) arr.put(e.toJson())
+            data.put("elements", arr)
+            if (truncated) data.put("truncated", true)
+        }
+        sendRaw("ax.elements", data)
+    }
+
     fun sendConfirmReply(confirmId: String, approved: Boolean) {
         sendRaw("confirm.reply", JSONObject().put("confirm_id", confirmId).put("approved", approved))
     }

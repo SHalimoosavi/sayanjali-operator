@@ -6,6 +6,8 @@ import run.freefall.android.core.BadCommand
 import run.freefall.android.core.Button
 import run.freefall.android.core.CommandResult
 import run.freefall.android.core.Commands
+import run.freefall.android.core.ElementEntry
+import run.freefall.android.core.ElementTables
 import run.freefall.android.core.FrameMappings
 import run.freefall.android.core.Line
 import run.freefall.android.core.Mapping
@@ -32,6 +34,7 @@ import kotlin.math.sign
  */
 class Executor(
     private val frames: FrameMappings,
+    private val elements: ElementTables = ElementTables(),
     private val ax: () -> FreefallAccessibilityService?,
     private val now: () -> Double,
     private val onPointer: (Double, Double) -> Unit,
@@ -47,14 +50,7 @@ class Executor(
         if (!line.postsInput()) return ok(cmd, "noop")
         val service = ax()
         Safety.checkMode(sessionMode, cmd.mode, driveConsent, service != null)?.let { return err(cmd, it) }
-        if (line.isElement()) {
-            if (cmd.elementTable == null || cmd.elementN == null) {
-                return err(cmd, "bad_command: element line without a table")
-            }
-            // Android does not advertise ax.elements: the brain builds element
-            // tables only for clients that do, so a table cannot be resolved here.
-            return err(cmd, "stale_target")
-        }
+        if (line.isElement()) return element(cmd, line, sessionMode, service)
         if (line is Line.Release && line.key == "all") {
             if (sessionMode == Mode.DRY_RUN) return dryRun(cmd, listOf("release all"))
             return okObserved(cmd, JSONObject().put("via", "hid-events").put("released", JSONArray()))
@@ -185,6 +181,101 @@ class Executor(
             return err(cmd, "open_not_found: ${e.message.orEmpty()}")
         }
         return okObserved(cmd, JSONObject().put("via", "pid-events").put("opened_app", label))
+    }
+
+    // ------------------------------------------------------------ element #N commands
+
+    private fun element(
+        cmd: WireCommand,
+        line: Line,
+        mode: Mode,
+        svc: FreefallAccessibilityService?,
+    ): CommandResult {
+        val tableId = cmd.elementTable
+        val n = cmd.elementN
+        if (tableId == null || n == null) return err(cmd, "bad_command: element line without a table")
+        if (mode == Mode.DRY_RUN) {
+            val verb = when (line) {
+                is Line.TypeElement -> "insert"
+                is Line.FocusElement -> "focus"
+                else -> "press"
+            }
+            return dryRun(cmd, listOf("ax $verb #$n"))
+        }
+        if (mode == Mode.GUIDE) return err(cmd, "bad_command: guide mode never acts")
+        val table = elements.get(tableId) ?: return err(cmd, "stale_target")
+        val entry = table.elements[n] ?: return err(cmd, "stale_target")
+        val curPkg = svc?.currentPackageName()
+        if (table.packageName != null && curPkg != null && table.packageName != curPkg) {
+            return err(cmd, "stale_target")
+        }
+        if (!entry.enabled && line !is Line.FocusElement) return err(cmd, "element_disabled")
+        val mapping = frames.get(cmd.frameSeq ?: cmd.seq ?: -1) ?: frames.newest()
+            ?: return err(cmd, "no_frame_mapping")
+        val m = Mapping(mapping.region, table.width, table.height)
+        val (gx, gy) = try {
+            m.toGlobal((entry.x + entry.w / 2).toLong(), (entry.y + entry.h / 2).toLong())
+        } catch (e: IllegalArgumentException) {
+            return err(cmd, e.message ?: "bad_command: point outside the frame")
+        }
+        val s = svc ?: return err(cmd, "no_target_app")
+        val readback = JSONObject()
+            .put("role", entry.role)
+            .put("title", entry.title ?: "")
+            .put("label", entry.label ?: "")
+        return try {
+            when (line) {
+                is Line.PressElement -> {
+                    if (mode == Mode.BACKGROUND) {
+                        s.activateAt(gx.toFloat(), gy.toFloat(), 1)
+                        onPointer(gx, gy)
+                        okObserved(cmd, JSONObject().put("via", "ax-press").put("element", readback))
+                    } else if (mode == Mode.DRIVE) {
+                        if (!s.gestureTap(gx.toFloat(), gy.toFloat(), 1, 45)) {
+                            throw FreefallAccessibilityService.AxFail("bad_command", "tap gesture was refused")
+                        }
+                        onPointer(gx, gy)
+                        okObserved(cmd, JSONObject().put("via", "hid-events").put("element", readback))
+                    } else {
+                        err(cmd, "bad_command: guide mode never acts")
+                    }
+                }
+                is Line.FocusElement -> {
+                    if (mode == Mode.BACKGROUND) {
+                        throw FreefallAccessibilityService.AxFail(
+                            "background_focus",
+                            "focusing would steal the foreground in Background mode; use coordinates or Drive mode",
+                        )
+                    }
+                    if (mode != Mode.DRIVE) return err(cmd, "bad_command: guide mode never acts")
+                    val ok = s.focusAt(gx.toFloat(), gy.toFloat())
+                    if (!ok && !s.gestureTap(gx.toFloat(), gy.toFloat(), 1, 45)) {
+                        throw FreefallAccessibilityService.AxFail("bad_command", "focus gesture was refused")
+                    }
+                    onPointer(gx, gy)
+                    okObserved(cmd, JSONObject().put("via", "ax-press").put("element", readback))
+                }
+                is Line.TypeElement -> {
+                    if (mode == Mode.DRIVE) {
+                        val ok = s.focusAt(gx.toFloat(), gy.toFloat())
+                        if (!ok) s.gestureTap(gx.toFloat(), gy.toFloat(), 1, 45)
+                        Thread.sleep(140)
+                    }
+                    if (!s.typeText(line.text)) {
+                        throw FreefallAccessibilityService.AxFail("bad_command", "no focused text field to type into")
+                    }
+                    onPointer(gx, gy)
+                    okObserved(cmd, JSONObject().put("via", "ax-insert").put("element", readback))
+                }
+                else -> err(cmd, "bad_command: unsupported element line")
+            }
+        } catch (e: FreefallAccessibilityService.AxFail) {
+            err(cmd, if (e.message.isNullOrBlank()) e.code else "${e.code}: ${e.message}")
+        } catch (e: FreefallAccessibilityService.BadOpen) {
+            err(cmd, "bad_command: ${e.message}")
+        } catch (e: IllegalArgumentException) {
+            err(cmd, "bad_command: ${e.message}")
+        }
     }
 
     // ------------------------------------------------------------ background: AX only

@@ -873,7 +873,10 @@ class Session:
             case "ax.elements":
                 # Only from a client bound to one target app: its tables hold
                 # that app's elements and nothing else (PROTOCOL.md).
-                if not self.target_app or self.local:
+                # Android full-screen clients (Freehand) opt in with the
+                # ax.elements capability; their table covers the active app only.
+                android_full = self.platform == "android" and "ax.elements" in self.capabilities
+                if (not self.target_app and not android_full) or (self.local and not android_full):
                     raise ValueError("element tables need a client with a target app")
                 self.elements.receive(d)
             case "task.activate" | "task.dismiss" | "task.finish":
@@ -1005,7 +1008,10 @@ class Session:
             gate=WireGate(self, decision),
             printer=lambda _: None,
             pointer=None if guide else self.pointer(),  # the pointer lane clicks: never in Guide
-            elements=self.elements if self.target_app and not self.local else None,
+            elements=self.elements if (
+                (self.target_app and not self.local)
+                or (self.platform == "android" and "ax.elements" in self.capabilities)
+            ) else None,
             app_notes=AppNotes.in_data_dir(cfg.data_dir) if self.app_notes and getattr(cfg, "data_dir", "") else None,
             telemetry=self.telemetry,
             frames_held=lambda: self.frames_held,
@@ -1488,7 +1494,10 @@ class Session:
                         grounder = None
                 ax = self.ax_query if "ax.query" in self.capabilities else None
                 decider = get_decider(cfg.decider, cfg)
-                elements = self.elements if self.target_app and not self.local else None
+                elements = self.elements if (
+                    (self.target_app and not self.local)
+                    or (self.platform == "android" and "ax.elements" in self.capabilities)
+                ) else None
                 resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements, ring=self.ring)
                 agent = LiveAgent(self, backend, resolver, decider, speak=speak)
                 await agent.start()

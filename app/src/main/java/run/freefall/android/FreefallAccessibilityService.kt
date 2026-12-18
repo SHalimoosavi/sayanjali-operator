@@ -1109,6 +1109,144 @@ class FreefallAccessibilityService : AccessibilityService() {
      * Read the foreground app's accessibility tree for an `ax.query` /
      * Live `find`. Password fields and everything under them are never listed.
      */
+    /** Builds the numbered element table for the active app (controls first, then content). */
+    fun collectElementTable(
+        screenW: Int,
+        screenH: Int,
+        frameW: Int,
+        frameH: Int,
+        max: Int = 150,
+    ): Pair<List<run.freefall.android.core.ElementEntry>, Boolean> {
+        data class Raw(
+            val group: Int,
+            val top: Int,
+            val left: Int,
+            val role: String,
+            val title: String?,
+            val label: String?,
+            val placeholder: String?,
+            val id: String?,
+            val value: String?,
+            val enabled: Boolean,
+            val x: Int,
+            val y: Int,
+            val w: Int,
+            val h: Int,
+        )
+        val sx = frameW.toDouble() / screenW.coerceAtLeast(1)
+        val sy = frameH.toDouble() / screenH.coerceAtLeast(1)
+        val roots = ArrayList<AccessibilityNodeInfo>()
+        try {
+            val wins = windows.sortedByDescending { it.layer }
+            for (w in wins) {
+                if (w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
+                    w.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
+                ) continue
+                val r = w.root ?: continue
+                if (r.packageName?.toString() == packageName) continue
+                roots.add(r)
+            }
+        } catch (_: Throwable) {
+        }
+        if (roots.isEmpty()) rootNode()?.let { roots.add(it) }
+        val found = ArrayList<Raw>()
+        var visited = 0
+        fun walk(node: AccessibilityNodeInfo) {
+            if (visited > 2500) return
+            visited++
+            val password = runCatching { node.isPassword }.getOrDefault(false)
+            if (password) return
+            val visible = runCatching { node.isVisibleToUser }.getOrDefault(false)
+            if (visible) {
+                val r = Rect()
+                runCatching { node.getBoundsInScreen(r) }
+                if (r.width() > 0 && r.height() > 0) {
+                    val role = roleOf(node)
+                    val text = runCatching { node.text?.toString() }.getOrNull()?.trim()?.take(180)?.takeIf { it.isNotEmpty() }
+                    val desc = runCatching { node.contentDescription?.toString() }.getOrNull()?.trim()?.take(180)?.takeIf { it.isNotEmpty() }
+                    val hint = if (Build.VERSION.SDK_INT >= 26) runCatching { node.hintText?.toString() }.getOrNull()?.trim()?.take(120)?.takeIf { it.isNotEmpty() } else null
+                    val clickable = runCatching { node.isClickable }.getOrDefault(false)
+                    val checkable = runCatching { node.isCheckable }.getOrDefault(false)
+                    val editable = runCatching { node.isEditable || role == "textfield" }.getOrDefault(role == "textfield")
+                    val focusable = runCatching { node.isFocusable }.getOrDefault(false)
+                    val actionable = clickable || checkable || editable || focusable
+                    val hasContent = text != null || desc != null
+                    if (actionable || hasContent) {
+                        val enabled = runCatching { node.isEnabled }.getOrDefault(true)
+                        val group = when {
+                            actionable && enabled -> 0
+                            actionable -> 1
+                            else -> 2
+                        }
+                        val fx = (r.left * sx).toInt()
+                        val fy = (r.top * sy).toInt()
+                        val fw = (r.width() * sx).toInt().coerceAtLeast(1)
+                        val fh = (r.height() * sy).toInt().coerceAtLeast(1)
+                        val cx = fx + fw / 2
+                        val cy = fy + fh / 2
+                        if (cx in 0 until frameW && cy in 0 until frameH) {
+                            found.add(
+                                Raw(
+                                    group = group,
+                                    top = r.top,
+                                    left = r.left,
+                                    role = role,
+                                    title = text ?: desc,
+                                    label = if (desc != null && desc != text) desc else null,
+                                    placeholder = hint,
+                                    id = runCatching { node.viewIdResourceName }.getOrNull(),
+                                    value = if (editable) text else null,
+                                    enabled = enabled,
+                                    x = fx, y = fy, w = fw, h = fh,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+            for (i in 0 until node.childCount) {
+                if (visited > 2500) return
+                val child = try { node.getChild(i) } catch (_: Throwable) { null } ?: continue
+                walk(child)
+            }
+        }
+        for (root in roots) walk(root)
+        found.sortWith(compareBy<Raw> { it.group }.thenBy { it.top }.thenBy { it.left })
+        val truncated = found.size > max
+        val out = found.take(max).mapIndexed { i, e ->
+            run.freefall.android.core.ElementEntry(
+                n = i + 1,
+                role = e.role,
+                title = e.title,
+                label = e.label,
+                placeholder = e.placeholder,
+                id = e.id,
+                value = e.value,
+                enabled = e.enabled,
+                x = e.x, y = e.y, w = e.w, h = e.h,
+            )
+        }
+        return out to truncated
+    }
+
+    /** Focus or tap the editable/clickable node at a screen point (for element #N commands). */
+    fun focusAt(x: Float, y: Float): Boolean {
+        val roots = windowRoots()
+        for (root in roots) {
+            val node = nodeAt(root, x, y) ?: continue
+            var cur: AccessibilityNodeInfo? = node
+            while (cur != null) {
+                if (isEditableNode(cur)) {
+                    val ok = runCatching { cur.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }.getOrDefault(false)
+                    if (ok) return true
+                    if (runCatching { cur.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)) return true
+                }
+                cur = try { cur.parent } catch (_: Throwable) { null }
+            }
+        }
+        return false
+    }
+
     fun collectElements(screenW: Int, screenH: Int, frameW: Int, frameH: Int, max: Int = 150): List<AxElementInfo> {
         val root = rootNode() ?: return emptyList()
         val out = ArrayList<AxElementInfo>()

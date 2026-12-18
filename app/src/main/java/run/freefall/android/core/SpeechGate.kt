@@ -26,6 +26,16 @@ class SpeechGate(
 
     val active: Boolean get() = speaking
 
+    /** Starts an utterance from already captured chunks (voice barge-in pre-roll). */
+    fun beginFromBuffered(chunks: List<ByteArray>): Output {
+        ring.clear()
+        speaking = true
+        loudRun = 0
+        quietRun = 0
+        total = chunks.size
+        return Output(chunks, started = true, ended = false)
+    }
+
     fun reset() {
         ring.clear()
         speaking = false

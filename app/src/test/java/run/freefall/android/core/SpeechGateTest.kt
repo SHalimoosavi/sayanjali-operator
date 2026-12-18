@@ -84,6 +84,20 @@ class SpeechGateTest {
         assertFalse(gate.active)
     }
 
+    @Test fun beginFromBufferedStartsUtteranceAndEndsOnSilence() {
+        val gate = SpeechGate(quietChunks = 3, maxChunks = 100)
+        val pre = listOf(chunk(4000), chunk(4000))
+        val out = gate.beginFromBuffered(pre)
+        assertTrue(out.started)
+        assertTrue(gate.active)
+        assertEquals(2, out.chunks.size)
+        val quiet = chunk(30)
+        assertFalse(gate.feed(quiet).ended)
+        assertFalse(gate.feed(quiet).ended)
+        assertTrue(gate.feed(quiet).ended)
+        assertFalse(gate.active)
+    }
+
     @Test fun maxChunksEndsLongUtteranceAndResetClears() {
         val gate = SpeechGate(preRollChunks = 0, startChunks = 1, maxChunks = 5)
         val first = gate.feed(chunk(4000))

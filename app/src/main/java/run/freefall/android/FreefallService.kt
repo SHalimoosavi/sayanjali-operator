@@ -30,6 +30,9 @@ import run.freefall.android.core.BrainListener
 import run.freefall.android.core.CommandResult
 import run.freefall.android.core.Commands
 import run.freefall.android.core.DisplayInfo
+import run.freefall.android.core.ElementEntry
+import run.freefall.android.core.ElementTable
+import run.freefall.android.core.ElementTables
 import run.freefall.android.core.Draw
 import run.freefall.android.core.FrameMappings
 import run.freefall.android.core.Line
@@ -96,6 +99,7 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
     // Hands-free continuous conversation: the mic stays open, SpeechGate cuts
     // utterances, and the next one starts only after the brain's turn ends.
     private val gate = SpeechGate()
+    private val bargeGate = SpeechGate(speechRms = 2200.0, quietChunks = 20, startChunks = 5, preRollChunks = 8)
     private val utterance = ArrayList<ByteArray>()
     @Volatile private var continuous = false
     @Volatile private var continuousBusy = false
@@ -113,11 +117,19 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
     private var wakeEngine: WakeWordEngine? = null
     @Volatile private var wakeEnabled = false
     @Volatile private var continuousOneShot = false
+    @Volatile private var oneShotWaitTts = false
     @Volatile private var pendingWakeListen = false
     @Volatile private var restartWakeAfterTts = false
     private var wakeLock: PowerManager.WakeLock? = null
     private var useShizukuCapture = false
     private var useAccessibilityCapture = false
+    private val elementTables = ElementTables(16)
+    private var elementsEnabled = false
+    private var elementSerial = 0
+    private var lastElementSig = ""
+    private var lastElementTableId: String? = null
+    private var lastElementFrameW = 0
+    private var lastElementFrameH = 0
     @Volatile private var shizukuCaptureRunning = false
     private var shizukuCaptureThread: Thread? = null
     private var lastFrameW = 1
@@ -152,8 +164,12 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
         if (id == null || id != currentUtteranceId) return
         ttsSpeaking = false
         synchronized(gate) { gate.reset() }
+        synchronized(bargeGate) { bargeGate.reset() }
         main.post {
-            if (pendingWakeListen) {
+            if (oneShotWaitTts) {
+                oneShotWaitTts = false
+                finishOneShot()
+            } else if (pendingWakeListen) {
                 pendingWakeListen = false
                 beginWakeListen()
             } else if (restartWakeAfterTts) {
@@ -239,6 +255,7 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
         AgentBus.log("朗读（$kind）：${t.take(120)}")
         // Keep the continuous mic gate closed while TTS plays, or the mic
         // would hear the reply and send it back as a new request.
+        synchronized(bargeGate) { bargeGate.reset() }
         ttsSpeaking = true
         main.post {
             val id = "freehand-say-${++saySeq}"
@@ -378,6 +395,10 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
         lastFocusRole = null
         lastFocusTitle = null
         synchronized(frames) { frames.clear() }
+        elementTables.clear()
+        lastElementSig = ""
+        lastElementTableId = null
+        elementSerial = 0
 
         val ov = OverlayController(this, prefs, overlayCallbacks)
         val attached = ov.attach()
@@ -390,14 +411,16 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
         lastPointerX = w / 2.0
         lastPointerY = h / 2.0
 
+        val ep = parseEndpoint(url)
+        val useEmbedded = prefs.embeddedBrain && ep != null && ep.loopback
         val caps = ArrayList<String>()
         caps.add("ax.query")
         if (attached) {
             caps.add("draw")
             caps.add("draw.visible")
         }
-        val ep = parseEndpoint(url)
-        val useEmbedded = prefs.embeddedBrain && ep != null && ep.loopback
+        elementsEnabled = useEmbedded && FreefallAccessibilityService.isReady()
+        if (elementsEnabled) caps.add("ax.elements")
         val c = BrainClient(
             url = url,
             clientName = "freefall-android/0.1.0",
@@ -409,6 +432,7 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
         client = c
         executor = Executor(
             frames = frames,
+            elements = elementTables,
             ax = { FreefallAccessibilityService.instance },
             now = { c.now() },
             onPointer = { x, y -> onPointerMoved(x, y) },
@@ -522,8 +546,10 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
             ttsSpeaking = false
             wakeEnabled = false
             continuousOneShot = false
+            oneShotWaitTts = false
             pendingWakeListen = false
             restartWakeAfterTts = false
+            synchronized(bargeGate) { bargeGate.reset() }
             runCatching { wakeEngine?.stop() }
             wakeEngine = null
             runCatching { wakeLock?.release() }
@@ -548,6 +574,8 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
             capture = null
             cap?.stop()
             executor = null
+            elementsEnabled = false
+            elementTables.clear()
             synchronized(frames) { frames.clear() }
             brainLabel = "Idle"
             brainDetail = null
@@ -660,6 +688,7 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
         if (continuous) {
             continuous = false
             continuousOneShot = false
+            oneShotWaitTts = false
             continuousBusy = false
             main.removeCallbacks(continuousWatchdog)
             synchronized(gate) { gate.reset(); utterance.clear() }
@@ -669,7 +698,9 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
             wakeEnabled = false
             pendingWakeListen = false
             restartWakeAfterTts = false
+            oneShotWaitTts = false
             continuousOneShot = false
+            synchronized(bargeGate) { bargeGate.reset() }
             main.removeCallbacks(wakeStartTimeout)
             wakeEngine?.stop()
             wakeEngine = null
@@ -840,6 +871,7 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
         continuousOneShot = false
         pendingWakeListen = false
         restartWakeAfterTts = false
+        oneShotWaitTts = false
         wakeEnabled = true
         prefs.wakeWord = true
         updateWakeLock()
@@ -853,7 +885,9 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
         wakeEnabled = false
         pendingWakeListen = false
         restartWakeAfterTts = false
+        oneShotWaitTts = false
         continuousOneShot = false
+        synchronized(bargeGate) { bargeGate.reset() }
         main.removeCallbacks(wakeStartTimeout)
         wakeEngine?.stop()
         wakeEngine = null
@@ -919,6 +953,7 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
         if (!continuous) return
         continuous = false
         continuousOneShot = false
+        oneShotWaitTts = false
         continuousBusy = false
         talkActive = false
         main.removeCallbacks(continuousWatchdog)
@@ -933,39 +968,83 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
         AgentBus.log("连续对话已关闭")
     }
 
+    private fun bargeIn(c: BrainClient) {
+        AgentBus.log("语音打断：检测到用户说话，停止播报并打断当前回复")
+        currentUtteranceId = null
+        ttsSpeaking = false
+        synchronized(bargeGate) { bargeGate.reset() }
+        synchronized(gate) { gate.reset(); utterance.clear() }
+        pendingWakeListen = false
+        restartWakeAfterTts = false
+        oneShotWaitTts = false
+        if (continuousBusy) {
+            continuousBusy = false
+            dropPending("escape", "bad_command: interrupted by the user")
+        }
+        brainLabel = "Listening"
+        brainDetail = "语音打断"
+        main.post {
+            runCatching { tts?.stop() }
+            refreshLabel()
+        }
+    }
+
     private fun onMicChunk(chunk: ByteArray, c: BrainClient) {
         if (!running || c.session == null || c.closed) return
         if (!continuous) {
             if (talkActive) c.sendAudio(audioSeq.getAndIncrement(), chunk)
             return
         }
+        var bargeParts: List<ByteArray>? = null
+        if (ttsSpeaking) {
+            val b = synchronized(bargeGate) { bargeGate.feed(chunk) }
+            if (!b.started) return
+            bargeParts = b.chunks
+            bargeIn(c)
+        }
         var started = false
         var parts: List<ByteArray>? = null
         synchronized(gate) {
-            if (continuousBusy || ttsSpeaking || stopped) {
+            if (stopped) {
                 gate.reset()
                 utterance.clear()
                 return
             }
-            val out = gate.feed(chunk)
-            if (out.chunks.isNotEmpty()) utterance.addAll(out.chunks)
-            started = out.started
-            if (out.ended && utterance.isNotEmpty()) {
-                // Whole utterance is buffered locally: stopping mid-sentence sends nothing.
-                parts = utterance.toList()
+            if (continuousBusy) {
+                if (bargeParts == null) {
+                    gate.reset()
+                    utterance.clear()
+                    return
+                }
+                continuousBusy = false
+            }
+            if (bargeParts != null) {
+                val out = gate.beginFromBuffered(bargeParts)
                 utterance.clear()
-                gate.reset()
-                continuousBusy = true
-                audioSeq.set(0)
-                brainLabel = "Thinking"
-                brainDetail = null
-                for (part in parts!!) c.sendAudio(audioSeq.getAndIncrement(), part)
-                c.sendAudioEnd(lastPointerX, lastPointerY)
+                utterance.addAll(out.chunks)
+                started = true
+            } else {
+                val out = gate.feed(chunk)
+                if (out.chunks.isNotEmpty()) utterance.addAll(out.chunks)
+                started = out.started
+                if (out.ended && utterance.isNotEmpty()) {
+                    // Whole utterance is buffered locally: stopping mid-sentence sends nothing.
+                    parts = utterance.toList()
+                    utterance.clear()
+                    gate.reset()
+                    continuousBusy = true
+                    audioSeq.set(0)
+                    brainLabel = "Thinking"
+                    brainDetail = null
+                    for (part in parts!!) c.sendAudio(audioSeq.getAndIncrement(), part)
+                    c.sendAudioEnd(lastPointerX, lastPointerY)
+                }
             }
         }
         val sent = parts
         if (sent == null) {
-            if (started) main.post { overlay?.setMicActive(true); refreshLabel() }
+            if (bargeParts != null) main.post { refreshLabel() }
+            else if (started) main.post { overlay?.setMicActive(true); refreshLabel() }
             return
         }
         AgentBus.log("连续对话：说完了，发送 ${"%.1f".format(Locale.US, sent.sumOf { it.size } / 48000.0)} 秒语音")
@@ -986,24 +1065,36 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
         main.removeCallbacks(continuousWatchdog)
         synchronized(gate) { gate.reset(); utterance.clear() }
         if (continuousOneShot) {
-            continuousOneShot = false
-            continuous = false
-            val rec = recorder
-            if (rec?.active == true) rec.stop()
-            overlay?.setMicActive(false)
-            updateWakeLock()
-            brainLabel = "Idle"
-            brainDetail = null
-            refreshLabel()
-            if (wakeEnabled) {
-                if (ttsSpeaking) restartWakeAfterTts = true
-                else armWakeEngine()
+            if (ttsSpeaking) {
+                oneShotWaitTts = true
+                brainLabel = "Speaking"
+                brainDetail = null
+                refreshLabel()
+                return
             }
+            finishOneShot()
             return
         }
         brainLabel = "Listening"
         brainDetail = null
         refreshLabel()
+    }
+
+    private fun finishOneShot() {
+        continuousOneShot = false
+        continuous = false
+        continuousBusy = false
+        val rec = recorder
+        if (rec?.active == true) rec.stop()
+        overlay?.setMicActive(false)
+        updateWakeLock()
+        brainLabel = "Idle"
+        brainDetail = null
+        refreshLabel()
+        if (wakeEnabled) {
+            if (ttsSpeaking) restartWakeAfterTts = true
+            else armWakeEngine()
+        }
     }
 
     fun stopEverything() {
@@ -1451,6 +1542,45 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
             frameSeq
         }
         c.sendFrame(seq, jpeg, width, height, captured, scale)
+        if (elementsEnabled) sendElementTable(c, seq, width, height)
+    }
+
+    private fun sendElementTable(c: BrainClient, seq: Int, width: Int, height: Int) {
+        val svc = FreefallAccessibilityService.instance ?: return
+        if (lastFrontmostBundle != null && lastFrontmostBundle in prefs.blockedApps) return
+        val (list, truncated) = try {
+            svc.collectElementTable(screenW, screenH, width, height)
+        } catch (_: Throwable) {
+            return
+        }
+        val pkg = svc.currentPackageName()
+        val sig = buildString {
+            append(pkg).append('|').append(width).append('x').append(height).append('|')
+            for (e in list) {
+                append(e.n).append(',').append(e.role).append(',').append(e.title ?: "").append(',')
+                append(e.label ?: "").append(',').append(e.placeholder ?: "").append(',').append(e.id ?: "").append(',')
+                append(e.value ?: "").append(',').append(e.enabled).append(',')
+                append(e.x).append(',').append(e.y).append(',').append(e.w).append(',').append(e.h).append(';')
+            }
+            if (truncated) append('T')
+        }
+        val unchanged = sig == lastElementSig && lastElementTableId != null &&
+            lastElementFrameW == width && lastElementFrameH == height
+        val tableId: String
+        if (unchanged) {
+            tableId = lastElementTableId!!
+        } else {
+            elementSerial += 1
+            tableId = "t$elementSerial"
+            val map = LinkedHashMap<Int, ElementEntry>()
+            for (e in list) map[e.n] = e
+            elementTables.put(ElementTable(tableId, seq, width, height, pkg, map, truncated))
+            lastElementSig = sig
+            lastElementTableId = tableId
+            lastElementFrameW = width
+            lastElementFrameH = height
+        }
+        c.sendElements(tableId, seq, width, height, list, truncated, unchanged)
     }
 
     override fun onCaptureStopped(reason: String) {
