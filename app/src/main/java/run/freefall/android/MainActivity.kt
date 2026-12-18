@@ -28,6 +28,7 @@ import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import java.io.File
 import rikka.shizuku.Shizuku
 import run.freefall.android.core.Mode
 
@@ -45,6 +46,7 @@ class MainActivity : Activity(), AgentBus.Listener {
         private const val REQ_MIC = 1002
         private const val REQ_NOTIF = 1003
         private const val REQ_SMS = 1004
+        private const val REQ_EXPORT_LOG = 1005
         private const val REQ_SHIZUKU = 3001
 
         private val BG = Color.parseColor("#0B0D12")
@@ -93,6 +95,7 @@ class MainActivity : Activity(), AgentBus.Listener {
     private lateinit var openaiInput: EditText
     private lateinit var deepseekInput: EditText
     private lateinit var extraEnvInput: EditText
+    private lateinit var maxTurnsInput: EditText
     private lateinit var confirmCheck: CheckBox
     private lateinit var headerSub: TextView
     private lateinit var headerStatus: TextView
@@ -184,6 +187,7 @@ class MainActivity : Activity(), AgentBus.Listener {
         prefs.openaiKey = openaiInput.text.toString()
         prefs.deepseekKey = deepseekInput.text.toString()
         prefs.extraEnv = extraEnvInput.text.toString()
+        prefs.maxTurns = (maxTurnsInput.text.toString().trim().toIntOrNull() ?: 0).coerceIn(0, 9999)
         prefs.confirmations = confirmCheck.isChecked
     }
 
@@ -501,7 +505,13 @@ class MainActivity : Activity(), AgentBus.Listener {
             addView(textView("如 ANTHROPIC_API_KEY=…、GEMINI_API_KEY=…、DEEPSEEK_API_KEY=…、AI_GATEWAY_API_KEY=…；也可覆盖 FREEFALL_* 配置。", 11f, MUTED))
             extraEnvInput = field(prefs.extraEnv, "ANTHROPIC_API_KEY=…", secret = false, multiLine = true)
             addView(extraEnvInput)
-            addView(textView("Key 保存在本应用私有 SharedPreferences 中（未加密）。关闭内置 brain 时以上配置不生效。", 11f, MUTED).apply {
+            addView(fieldLabel("单任务最大轮数（0 = 上游默认：Drive 10 轮 / 其他 6 轮）"))
+            maxTurnsInput = field(prefs.maxTurns.toString(), "0", secret = false).apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                isSingleLine = true
+            }
+            addView(maxTurnsInput)
+            addView(textView("Key 使用 Android Keystore AES-GCM 加密保存（旧的明文 Key 会自动迁移）。轮数修改需重新开始服务生效。关闭内置 brain 时以上配置不生效。", 11f, MUTED).apply {
                 setPadding(0, d(6), 0, 0)
             })
         })
@@ -726,6 +736,18 @@ class MainActivity : Activity(), AgentBus.Listener {
     private fun screenLog(): View = screen {
         addView(card {
             addView(textView("日志", 12f, MUTED, bold = true).apply { setPadding(0, 0, 0, d(6)) })
+            val exportBtn = action("导出日志", ACCENT_SOFT, Color.WHITE, ACCENT).apply {
+                setOnClickListener {
+                    val i = Intent(Intent.ACTION_CREATE_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("text/plain")
+                        .putExtra(Intent.EXTRA_TITLE, "freehand-log-${System.currentTimeMillis()}.txt")
+                    runCatching { startActivityForResult(i, REQ_EXPORT_LOG) }
+                }
+            }
+            addView(exportBtn, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = d(8) })
             logText = textView("", 11f, Color.parseColor("#A9B4C6")).apply {
                 typeface = Typeface.MONOSPACE
                 setLineSpacing(0f, 1.15f)
@@ -1036,6 +1058,23 @@ class MainActivity : Activity(), AgentBus.Listener {
     @Deprecated("Activity result API not used to keep the project free of AndroidX")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_EXPORT_LOG) {
+            if (resultCode == RESULT_OK && data?.data != null) {
+                Thread {
+                    val ok = runCatching {
+                        val text = File(filesDir, "freefall.log").takeIf { it.isFile }?.readText()
+                            ?: logBuffer.toString()
+                        contentResolver.openOutputStream(data.data!!)?.use { it.write(text.toByteArray()) }
+                            ?: error("无法打开输出流")
+                    }.isSuccess
+                    runOnUiThread {
+                        toast(if (ok) "日志已导出" else "日志导出失败")
+                        AgentBus.log(if (ok) "日志已导出" else "日志导出失败")
+                    }
+                }.apply { isDaemon = true; start() }
+            }
+            return
+        }
         if (requestCode != REQ_CAPTURE) return
         if (resultCode != RESULT_OK || data == null) {
             AgentBus.log("已取消录屏授权")

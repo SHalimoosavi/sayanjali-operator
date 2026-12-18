@@ -69,6 +69,7 @@ JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home \
 6. **桌面悬浮胶囊默认隐藏**（桌面上没有状态/按住说/停止按钮）；需要时在「权限」Tab 勾选 **显示桌面悬浮胶囊** 即时显示。说话气泡、确认条与绘图仍使用悬浮窗权限；完全不需要可关闭悬浮窗权限（此时需确认的高风险操作按拒绝处理、绘图失效）。
 6.5. 借鉴 MuseDive 的高价值交互：运行页改用单一主按钮状态机（开始 → 暂停 → 继续，另有停止服务）；任务完成/停止且 App 不在前台时发结果通知，未开语音播报时播放提示音；「权限」Tab 可注册 **快捷设置磁贴**（通知栏一键暂停/继续语音唤醒）以及 **敏感应用黑名单**（选中的 App 在前台时停止发送屏幕帧并拒绝执行任何命令，日志会提示“隐私黑名单”）。
 7. 屏幕识别：每帧 JPEG（长边 1280，质量 70；MediaProjection 变化时最快约 0.1s 一帧，静止 1s 心跳；或 Shizuku UiAutomation 约 450ms 一帧）发给多模态 planner，模型可用 `inspect X Y W H` 放大局部、用 `answer` 显示详细结果、`say` 朗读。支持“屏幕上是什么/读一下这段文字”等问题（需视觉模型与网络；`FLAG_SECURE` 页面无法截屏）。
+7.5. 模型与日志优化（借鉴 xiafanb/freefall-android）：**API Key 改为 Android Keystore AES-GCM 加密**并自动迁移旧明文 Key；「设置」新增 **单任务最大轮数**（0 = 上游默认 Drive 10 轮，可填更大值用于拍照发图等复杂任务，写入 `FREEFALL_MAX_TURNS`）；「日志」Tab 新增 **导出日志**（系统文件选择器保存 txt）。
 8. 输入与发送：`type` 跨所有窗口查找可编辑节点并 `ACTION_FOCUS`/`ACTION_SET_TEXT`（支持中文），失败时先尝试无障碍输入法通道 `inputMethod.currentInputConnection.commitText`（Android 13+，可输入中文/emoji，借鉴 MuseDive），再尝试粘贴、屏幕键盘按键、Shizuku UserService（UiAutomation `ACTION_SET_TEXT` / `KeyEvent`，支持 Unicode）或 Root 的 `input text`（仅 ASCII/数字）。`imeEnter` 也支持通过输入连接发送回车。点击落在输入法窗口区域时，会优先点击底层 App 的控件（例如微信“发送”按钮）或先收起输入法再点，避免误触百度输入法语音键。
 9. 后台保活（类似 GKD）：
    - 前台服务常驻通知，`stopWithTask=false` + `onTaskRemoved`，划掉最近任务仍继续；连续对话/语音唤醒开启时持有 `PARTIAL_WAKE_LOCK`；
@@ -116,7 +117,7 @@ JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home \
 
 ## 已知限制
 
-- API Key 以明文保存在应用私有 SharedPreferences。
+- API Key 使用 Android Keystore（AES-GCM）加密保存在应用私有存储，旧的明文 Key 会自动迁移；若设备 Keystore 不可用则退回私有明文存储以保持可用。
 - 屏幕识别依赖云端多模态模型（需视觉模型与网络）；`FLAG_SECURE` 页面截屏为空；不内置离线 OCR。
 - 语音转写需要托管 STT Key（`openai:…`、`deepseek:asr` 等）；本地 `parakeet`/`whisper-local` 需要 `onnxruntime`，未打包。
 - 语音唤醒使用 Vosk 小号中文模型（首次下载 ~42 MB），准确率受噪音影响，无低功耗 DSP，常开会增加耗电；服务停止后需重新开始代理（自动恢复受系统后台限制影响）；唤醒后的指令走 brain STT。

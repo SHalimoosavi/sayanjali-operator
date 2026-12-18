@@ -6,6 +6,37 @@ import run.freefall.android.core.Mode
 
 class Prefs(context: Context) {
     private val sp: SharedPreferences = context.applicationContext.getSharedPreferences("freefall", Context.MODE_PRIVATE)
+    private val secure: SharedPreferences = context.applicationContext.getSharedPreferences("freehand_secure", Context.MODE_PRIVATE)
+
+    private fun getSecret(name: String): String {
+        secure.getString(name, null)?.let { enc ->
+            return SecureStore.decrypt(enc) ?: ""
+        }
+        // One-time migration from plaintext SharedPreferences keys.
+        val legacy = sp.getString(name, "") ?: ""
+        if (legacy.isNotEmpty()) {
+            setSecret(name, legacy)
+            sp.edit().remove(name).apply()
+        }
+        return legacy
+    }
+
+    private fun setSecret(name: String, value: String) {
+        val v = value.trim()
+        if (v.isEmpty()) {
+            secure.edit().remove(name).apply()
+            sp.edit().remove(name).apply()
+            return
+        }
+        val enc = SecureStore.encrypt(v)
+        if (enc != null) {
+            secure.edit().putString(name, enc).apply()
+            sp.edit().remove(name).apply()
+        } else {
+            // Keystore unavailable: keep the key usable in the private prefs file.
+            sp.edit().putString(name, v).apply()
+        }
+    }
 
     var brainUrl: String
         get() = sp.getString("brain_url", DEFAULT_URL) ?: DEFAULT_URL
@@ -53,16 +84,16 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putString("stt", v.trim()).apply()
 
     var openrouterKey: String
-        get() = sp.getString("openrouter_key", "") ?: ""
-        set(v) = sp.edit().putString("openrouter_key", v.trim()).apply()
+        get() = getSecret("openrouter_key")
+        set(v) = setSecret("openrouter_key", v)
 
     var openaiKey: String
-        get() = sp.getString("openai_key", "") ?: ""
-        set(v) = sp.edit().putString("openai_key", v.trim()).apply()
+        get() = getSecret("openai_key")
+        set(v) = setSecret("openai_key", v)
 
     var deepseekKey: String
-        get() = sp.getString("deepseek_key", "") ?: ""
-        set(v) = sp.edit().putString("deepseek_key", v.trim()).apply()
+        get() = getSecret("deepseek_key")
+        set(v) = setSecret("deepseek_key", v)
 
     var extraEnv: String
         get() = sp.getString("extra_env", "") ?: ""
@@ -82,6 +113,11 @@ class Prefs(context: Context) {
     var showOverlayChip: Boolean
         get() = sp.getBoolean("show_overlay_chip", false)
         set(v) = sp.edit().putBoolean("show_overlay_chip", v).apply()
+
+    /** 0 = upstream default (Drive 10 / others 6); >0 overrides FREEFALL_MAX_TURNS. */
+    var maxTurns: Int
+        get() = sp.getInt("max_turns", 0)
+        set(v) = sp.edit().putInt("max_turns", v.coerceIn(0, 9999)).apply()
 
     /** Apps whose screen is never captured and commands never run while they are in front. */
     var blockedApps: Set<String>

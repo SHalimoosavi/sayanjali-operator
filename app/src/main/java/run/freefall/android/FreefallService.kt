@@ -489,6 +489,7 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
         if (prefs.openrouterKey.isNotBlank()) env["OPENROUTER_API_KEY"] = prefs.openrouterKey
         if (prefs.openaiKey.isNotBlank()) env["OPENAI_API_KEY"] = prefs.openaiKey
         if (prefs.deepseekKey.isNotBlank()) env["DEEPSEEK_API_KEY"] = prefs.deepseekKey
+        if (prefs.maxTurns > 0) env["FREEFALL_MAX_TURNS"] = prefs.maxTurns.toString()
         for (raw in prefs.extraEnv.lines()) {
             val line = raw.trim()
             if (line.isEmpty() || line.startsWith("#")) continue
