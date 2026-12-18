@@ -56,6 +56,20 @@ _OPEN_NAME = re.compile(r"^[\w .'&+~/-]+$")
 _POLITE = re.compile(r"^(?:please\s+|hey\s+freefall[,\s]+|freefall[,\s]+|can you\s+|could you\s+)+", re.I)
 # For trailing words (also app, folder and key below), match only the last
 # separator and strip the rest. On a miss, \s+ retries at every space in a run.
+# Chinese "打开<app>" is as simple as English "open <app>": run it without a
+# model turn. Anything that smells like a multi-step task goes to the planner.
+_ZH_OPEN = re.compile(
+    r"^(?:请\s*|麻烦\s*)?(?:帮我\s*|给我\s*)?(?:打开|开启|启动|进入|切换到|切到)\s*"
+    r"(?:一下\s*)?(.+?)\s*(?:吧)?\s*[。.!！?？]*$"
+)
+_ZH_OPEN_BA = re.compile(
+    r"^(?:请\s*|麻烦\s*)?(?:帮我\s*|给我\s*)?把\s*(.+?)\s*(?:打开|开启|启动)(?:一下)?\s*(?:吧)?\s*[。.!！?？]*$"
+)
+_ZH_OPEN_TASKY = re.compile(
+    r"给|发(?:消息|送|个|一|图|照片|视频)|搜索|搜一下|查(?:询|一下|看)|看看|查看|播放|预约|导航|截图|截屏|"
+    r"提醒|定个|订|买|拍|扫|分享|删除|删掉|卸载|安装|修改|更改|关闭|设成|设为|的|里|中|然后|接着|并|再|把|和"
+)
+_ZH_OPEN_SUFFIX = re.compile(r"\s*(?:应用|app|application|软件|程序|客户端)$", re.I)
 _PLEASE_SUFFIX = re.compile(r"\splease[.!]*$", re.I)
 _SCROLL = re.compile(
     r"^scroll\s+(up|down)(?:\s+(?:by\s+)?(\d{1,3})(?:\s+(?:times|notches|steps|lines))?|\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$",
@@ -274,6 +288,19 @@ def match(
         if not body or len(body) > MAX_TYPE_CHARS or "\n" in body or not body.isprintable():
             return None
         return Intent("type", text=body)
+
+    zh = _ZH_OPEN.match(s) or _ZH_OPEN_BA.match(s)
+    if zh:
+        name = zh.group(1).strip().strip("\"'“”‘’")
+        name = _ZH_OPEN_SUFFIX.sub("", name).strip()
+        if (
+            0 < len(name) <= 16
+            and "\n" not in name
+            and _OPEN_NAME.match(name)
+            and not _ZH_OPEN_TASKY.search(name)
+            and name not in {"应用", "软件", "设置页", "页面"}
+        ):
+            return Intent("open", text=name)
 
     if verb == "open" and rest:
         name = re.sub(r"^(the|my)\s+", "", rest, flags=re.I).strip()
