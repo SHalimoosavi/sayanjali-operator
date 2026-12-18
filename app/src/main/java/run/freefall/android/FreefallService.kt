@@ -123,7 +123,7 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
     private var wakeLock: PowerManager.WakeLock? = null
     private var useShizukuCapture = false
     private var useAccessibilityCapture = false
-    private val elementTables = ElementTables(16)
+    private val elementTables = ElementTables(128)
     private var elementsEnabled = false
     private var elementSerial = 0
     private var lastElementSig = ""

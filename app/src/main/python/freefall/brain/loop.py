@@ -2053,7 +2053,9 @@ class Brain:
                 "skipped."
             )
         if resolve_platform(self.cfg.platform) == "android":
-            is_click = len(acts) == 1 and acts[0].startswith("click ")
+            is_click = len(acts) == 1 and (
+                acts[0].startswith("click ") or acts[0].startswith("press #") or acts[0].startswith("click #")
+            )
             same_click = is_click and acts == self._prev_same_click
             if same_click:
                 self._same_click_streak += 1

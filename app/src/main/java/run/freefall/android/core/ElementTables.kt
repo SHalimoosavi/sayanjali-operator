@@ -39,7 +39,7 @@ data class ElementTable(
 )
 
 /** Last N element tables sent to the brain, resolved by id when `#N` commands come back. */
-class ElementTables(private val keep: Int = 16) {
+class ElementTables(private val keep: Int = 128) {
     private val tables = ArrayDeque<ElementTable>()
 
     @Synchronized
