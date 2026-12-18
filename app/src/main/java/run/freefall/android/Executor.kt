@@ -177,6 +177,16 @@ class Executor(
         if (mode == Mode.DRY_RUN) return dryRun(cmd, listOf("open"))
         val svc = ax() ?: return err(cmd, "no_target_app")
         val beforePkg = svc.currentPackageName()
+        val beforeLabel = svc.currentLabel()
+        val want = line.target.trim().lowercase(Locale.ROOT)
+        val cur = beforeLabel?.trim()?.lowercase(Locale.ROOT)
+        if (cur != null && cur.isNotEmpty() && (cur == want || cur.contains(want) || want.contains(cur))) {
+            AgentBus.log("open \"${line.target}\"：应用已在前台，跳过重复启动")
+            return okObserved(
+                cmd,
+                JSONObject().put("via", "pid-events").put("opened_app", beforeLabel).put("already_foreground", true),
+            )
+        }
         val label = try {
             svc.openTarget(line.target)
         } catch (e: FreefallAccessibilityService.BadOpen) {

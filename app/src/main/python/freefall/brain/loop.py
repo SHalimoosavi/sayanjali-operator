@@ -1718,6 +1718,10 @@ class Brain:
     def _android_screen_hint(self, table) -> str | None:
         if resolve_platform(self.cfg.platform) != "android" or table is None:
             return None
+        if len(table) == 0:
+            return ("This app exposes no accessibility elements (for example WeChat). Use the screenshot and coordinates "
+                    "only; never call open for the app already in front. If the WeChat photo picker (相册) is open: tap "
+                    "the newest photo thumbnail in the grid (not 返回/back), then tap 发送/完成 at the bottom right.")
         names = []
         for el in table.elements.values():
             for k in ("title", "label", "placeholder", "value"):
