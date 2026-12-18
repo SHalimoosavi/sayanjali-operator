@@ -180,6 +180,8 @@ class Executor(
         } catch (e: FreefallAccessibilityService.BadOpen) {
             return err(cmd, "open_not_found: ${e.message.orEmpty()}")
         }
+        // Give a cold-starting app a moment to come to the foreground before the next screenshot.
+        try { Thread.sleep(700) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
         return okObserved(cmd, JSONObject().put("via", "pid-events").put("opened_app", label))
     }
 

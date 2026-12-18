@@ -2054,7 +2054,8 @@ class Brain:
             )
         if resolve_platform(self.cfg.platform) == "android":
             is_click = len(acts) == 1 and (
-                acts[0].startswith("click ") or acts[0].startswith("press #") or acts[0].startswith("click #")
+                acts[0].startswith("click ") or acts[0].startswith("press #")
+                or acts[0].startswith("click #") or acts[0].startswith("open ")
             )
             same_click = is_click and acts == self._prev_same_click
             if same_click:
@@ -2069,9 +2070,10 @@ class Brain:
                     return True
                 if self._same_click_streak == 2:
                     self.feedback.append(
-                        "You clicked the exact same point 3 turns in a row while the screen keeps changing on its own "
-                        "(for example a camera viewfinder). If that click already worked (e.g. a photo was taken), stop "
-                        "clicking it and do the next step; otherwise try a different target or say what is blocking you."
+                        "You repeated the exact same action 3 turns in a row while the screen keeps changing on its own "
+                        "(for example a camera viewfinder or an app splash). If it already worked (photo taken / app "
+                        "opening), stop repeating it: use wait 1500 and do the next step; otherwise try a different "
+                        "target or say what is blocking you."
                     )
             if moved:
                 self._no_change_turns = 0
