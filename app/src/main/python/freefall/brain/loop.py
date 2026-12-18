@@ -1754,6 +1754,11 @@ class Brain:
         screen_hint = self._android_screen_hint(table)
         if screen_hint:
             self.feedback.append(screen_hint)
+        if resolve_platform(self.cfg.platform) == "android" and table is not None and len(table) > 0:
+            self.feedback.append(
+                f"This turn lists {len(table)} accessibility elements (#N); use press #N / click #N / type #N "
+                "for those controls instead of coordinates."
+            )
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
         # feedback clock: this request includes the frames that showed earlier effects

@@ -130,6 +130,7 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
     private var lastElementTableId: String? = null
     private var lastElementFrameW = 0
     private var lastElementFrameH = 0
+    private var lastElementLogAt = 0L
     @Volatile private var shizukuCaptureRunning = false
     private var shizukuCaptureThread: Thread? = null
     private var lastFrameW = 1
@@ -1579,6 +1580,16 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
             lastElementTableId = tableId
             lastElementFrameW = width
             lastElementFrameH = height
+            val nowMs = SystemClock.elapsedRealtime()
+            if (nowMs - lastElementLogAt > 1500) {
+                lastElementLogAt = nowMs
+                val sample = list.take(6).joinToString("、") { e ->
+                    "#${e.n} ${e.role} ${(e.title ?: e.label ?: "").take(14)}".trim()
+                }
+                AgentBus.log(
+                    "元素表 $tableId（${pkg ?: "?"}，${list.size} 项${if (truncated) "+" else ""}）：$sample",
+                )
+            }
         }
         c.sendElements(tableId, seq, width, height, list, truncated, unchanged)
     }
