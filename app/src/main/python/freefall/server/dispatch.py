@@ -389,11 +389,22 @@ def _cmd_serial(cmd_id) -> int:
     return 0
 
 
-def recoverable(error, mode):
+def recoverable(error, mode, platform=None):
     """The planner hint for a client refusal it may recover from, else None."""
-    if not isinstance(error, str) or mode not in ("background", "dry-run"):
+    if not isinstance(error, str):
         return None
-    return RECOVERY_HINTS.get(error.split(":")[0].strip())
+    kind = error.split(":")[0].strip()
+    if mode == "drive" and platform == "android" and kind == "bad_command":
+        # Android key/edit lines that cannot run on this screen post nothing
+        # (e.g. backspace with no focused field); let the planner recover
+        # instead of ending the whole task.
+        return (
+            "that input command could not run on the current screen (nothing changed). "
+            "Look at the screenshot; use press back to leave a page, or click a text field before deleting."
+        )
+    if mode not in ("background", "dry-run"):
+        return None
+    return RECOVERY_HINTS.get(kind)
 
 
 def client_to_session(at, frame):
@@ -558,7 +569,7 @@ class SessionBrain(Brain):
             if error == "stale_target":
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
                     self.killswitch.trigger("no fresh frame")
-            elif (hint := recoverable(error, s.mode)) and self._recoveries < MAX_RECOVERIES:
+            elif (hint := recoverable(error, s.mode, s.platform)) and self._recoveries < MAX_RECOVERIES:
                 # The client refused the line and posted nothing: tell the
                 # planner why and let it try another way on the next turn.
                 self._recoveries += 1
