@@ -547,6 +547,7 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
         if (prefs.deepseekKey.isNotBlank()) env["DEEPSEEK_API_KEY"] = prefs.deepseekKey
         if (prefs.mimoKey.isNotBlank()) env["MIMO_API_KEY"] = prefs.mimoKey
         if (prefs.maxTurns > 0) env["FREEFALL_MAX_TURNS"] = prefs.maxTurns.toString()
+        env["FREEFALL_MAX_SECONDS"] = "300"  // MiMo plans slower; 120 s cut off photo-to-WeChat mid-flow
         for (raw in prefs.extraEnv.lines()) {
             val line = raw.trim()
             if (line.isEmpty() || line.startsWith("#")) continue
