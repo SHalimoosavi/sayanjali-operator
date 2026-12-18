@@ -145,9 +145,20 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
     private var lastElementLogAt = 0L
     private val ocrLock = Any()
     private var ocrRecognizer: TextRecognizer? = null
-    private var lastOcrAt = 0L
-    private var lastOcrPkg: String? = null
-    private var lastOcrEntries: List<ElementEntry> = emptyList()
+    private val ocrWorker = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "freefall-ocr").apply { isDaemon = true }
+    }
+    @Volatile private var ocrBusy = false
+    @Volatile private var lastOcrAttemptAt = 0L
+    private data class OcrCache(
+        val pkg: String,
+        val list: List<ElementEntry>,
+        val marked: ByteArray?,
+        val width: Int,
+        val height: Int,
+        val at: Long,
+    )
+    @Volatile private var ocrCache: OcrCache? = null
     @Volatile private var shizukuCaptureRunning = false
     private var shizukuCaptureThread: Thread? = null
     private var lastFrameW = 1
@@ -347,6 +358,7 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
         tts?.shutdown()
         tts = null
         worker.shutdownNow()
+        ocrWorker.shutdownNow()
         super.onDestroy()
     }
 
@@ -417,9 +429,8 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
         lastElementSig = ""
         lastElementTableId = null
         elementSerial = 0
-        lastOcrAt = 0L
-        lastOcrPkg = null
-        lastOcrEntries = emptyList()
+        ocrCache = null
+        lastOcrAttemptAt = 0L
 
         val ov = OverlayController(this, prefs, overlayCallbacks)
         val attached = ov.attach()
@@ -1568,11 +1579,7 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
         }
         if (elementsEnabled) {
             val prep = prepareElementTable(width, height, jpeg)
-            val outJpeg = if (prep != null && prep.source == "OCR" && prep.list.isNotEmpty()) {
-                drawOcrMarks(jpeg, prep.list)
-            } else {
-                jpeg
-            }
+            val outJpeg = prep?.marked ?: jpeg
             c.sendFrame(seq, outJpeg, width, height, captured, scale)
             if (prep != null) sendPreparedElements(c, seq, width, height, prep)
         } else {
@@ -1641,7 +1648,31 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
         val truncated: Boolean,
         val source: String,
         val pkg: String?,
+        val marked: ByteArray? = null,
     )
+
+    /** Run OCR off the capture thread so frames, voice and chat never wait on ML Kit. */
+    private fun scheduleOcr(jpeg: ByteArray, width: Int, height: Int, pkg: String) {
+        if (ocrBusy) return
+        ocrBusy = true
+        lastOcrAttemptAt = SystemClock.elapsedRealtime()
+        ocrWorker.execute {
+            try {
+                val ocr = ocrElements(jpeg, width, height)
+                if (ocr.isNotEmpty()) {
+                    val marked = drawOcrMarks(jpeg, ocr, width, height)
+                    val live = FreefallAccessibilityService.instance
+                    val nowPkg = live?.lastElementPackage ?: live?.currentPackageName()
+                    if (nowPkg == null || nowPkg == pkg) {
+                        ocrCache = OcrCache(pkg, ocr, marked, width, height, SystemClock.elapsedRealtime())
+                    }
+                }
+            } catch (_: Throwable) {
+            } finally {
+                ocrBusy = false
+            }
+        }
+    }
 
     private fun prepareElementTable(width: Int, height: Int, jpeg: ByteArray): PreparedTable? {
         val svc = FreefallAccessibilityService.instance ?: return null
@@ -1661,41 +1692,36 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
                 !it.id.isNullOrBlank() || it.role == "textfield"
         }
         val pkg = svc.lastElementPackage ?: svc.currentPackageName()
+        var marked: ByteArray? = null
         if (list.isEmpty() || useful == 0) {
             val skipOcr = pkg == null || pkg == packageName || pkg == "com.android.systemui"
-            if (!skipOcr) {
-                val nowMs = SystemClock.elapsedRealtime()
-                if (lastOcrPkg == pkg && lastOcrEntries.isNotEmpty() && nowMs - lastOcrAt < 1200) {
-                    // Reuse the cached OCR table instead of running ML Kit on every frame.
-                    list = lastOcrEntries
+            if (!skipOcr && pkg != null) {
+                val cache = ocrCache
+                val samePkg = cache != null && cache.pkg == pkg
+                if (samePkg && cache != null) {
+                    list = cache.list
                     truncated = false
                     source = "OCR"
-                } else {
-                    val ocr = ocrElements(jpeg, width, height)
-                    if (ocr.isNotEmpty()) {
-                        lastOcrAt = nowMs
-                        lastOcrPkg = pkg
-                        lastOcrEntries = ocr
-                        list = ocr
-                        truncated = false
-                        source = "OCR"
-                    }
+                    marked = if (cache.width == width && cache.height == height) cache.marked else null
                 }
+                val nowMs = SystemClock.elapsedRealtime()
+                val last = maxOf(lastOcrAttemptAt, if (samePkg && cache != null) cache.at else 0L)
+                if (nowMs - last >= 600) scheduleOcr(jpeg.copyOf(), width, height, pkg)
             }
         }
-        return PreparedTable(list, truncated, source, pkg)
+        return PreparedTable(list, truncated, source, pkg, marked)
     }
 
     /** Set-of-Marks: draw numbered boxes on the screenshot sent to the model for OCR elements. */
-    private fun drawOcrMarks(jpeg: ByteArray, entries: List<ElementEntry>): ByteArray {
+    private fun drawOcrMarks(jpeg: ByteArray, entries: List<ElementEntry>, width: Int, height: Int): ByteArray {
         val src = try { BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) } catch (_: Throwable) { null } ?: return jpeg
         val bmp = try { src.copy(Bitmap.Config.ARGB_8888, true) } catch (_: Throwable) { null }
         src.recycle()
         if (bmp == null) return jpeg
         try {
             val canvas = Canvas(bmp)
-            val sx = bmp.width.toDouble() / lastFrameW.coerceAtLeast(1)
-            val sy = bmp.height.toDouble() / lastFrameH.coerceAtLeast(1)
+            val sx = bmp.width.toDouble() / width.coerceAtLeast(1)
+            val sy = bmp.height.toDouble() / height.coerceAtLeast(1)
             val textSize = (bmp.width / 38f).coerceAtLeast(14f)
             val box = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
