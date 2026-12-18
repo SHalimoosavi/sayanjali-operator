@@ -1715,6 +1715,27 @@ class Brain:
             or (self.frame_ready and frame is not None and not self.frame_ready(frame))
         )
 
+    def _android_screen_hint(self, table) -> str | None:
+        if resolve_platform(self.cfg.platform) != "android" or table is None:
+            return None
+        names = []
+        for el in table.elements.values():
+            for k in ("title", "label", "placeholder", "value"):
+                v = el.get(k)
+                if isinstance(v, str) and v.strip():
+                    names.append(v.strip().lower())
+        blob = " ".join(names)
+        if not blob:
+            return None
+        if any(k in blob for k in ("加载中", "正在加载", "loading", "请稍候", "启动中", "正在启动")):
+            return ("The screen shows a loading/splash indicator. Write wait 1500 and stop this turn; "
+                    "do not call open for this app again while it loads.")
+        if any(k in blob for k in ("仅在使用中允许", "始终允许", "本次运行允许", "不允许", "权限请求",
+                                   "同意并继续", "隐私保护指引", "用户协议", "跳过")):
+            return ("A permission/consent dialog is visible. Do not accept login/account prompts; if there is "
+                    "a harmless 跳过/Skip/关闭/Close control use it, otherwise ask the user with say + done.")
+        return None
+
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
         frames = self.ring.latest(self.cfg.frames_per_turn)
@@ -1730,6 +1751,9 @@ class Brain:
         self._planned_held = set(self.gate.held)
         self._plan_app = await self.front_bundle()
         table = self.table
+        screen_hint = self._android_screen_hint(table)
+        if screen_hint:
+            self.feedback.append(screen_hint)
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
         # feedback clock: this request includes the frames that showed earlier effects
@@ -2083,11 +2107,16 @@ class Brain:
                     result.status = "stuck"
                     result.error = "连续 5 轮操作都没有让屏幕发生变化，已停止（避免重复执行相同命令）"
                     return True
+                if self._no_change_turns == 1:
+                    self.feedback.append(
+                        "The screen did not change after your last actions: " + "; ".join(acts)
+                        + ". Replan from the latest screenshot and element list (#N); try a different target or "
+                        "approach instead of repeating, or say what is blocking you."
+                    )
                 if self._no_change_turns == 3:
                     self.feedback.append(
                         "Your last 3 turns did not change the screen at all: " + "; ".join(acts)
-                        + '. Stop repeating the same actions; try a different way (for example open "App name" '
-                        "instead of pressing Home and clicking icons), or say what is blocking you."
+                        + '. Stop repeating the same actions; try a different way or say what is blocking you.'
                     )
         return False
 

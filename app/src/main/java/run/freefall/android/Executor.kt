@@ -1,5 +1,6 @@
 package run.freefall.android
 
+import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
 import run.freefall.android.core.BadCommand
@@ -175,13 +176,26 @@ class Executor(
     private fun open(cmd: WireCommand, line: Line.Open, mode: Mode): CommandResult {
         if (mode == Mode.DRY_RUN) return dryRun(cmd, listOf("open"))
         val svc = ax() ?: return err(cmd, "no_target_app")
+        val beforePkg = svc.currentPackageName()
         val label = try {
             svc.openTarget(line.target)
         } catch (e: FreefallAccessibilityService.BadOpen) {
             return err(cmd, "open_not_found: ${e.message.orEmpty()}")
         }
-        // Give a cold-starting app a moment to come to the foreground before the next screenshot.
-        try { Thread.sleep(700) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+        // Wait for the launched app to actually reach the foreground (cold starts can take seconds).
+        val deadline = SystemClock.uptimeMillis() + 3000
+        while (SystemClock.uptimeMillis() < deadline) {
+            val pkg = svc.currentPackageName()
+            val curLabel = svc.currentLabel()
+            val changed = (beforePkg == null && pkg != null) ||
+                (beforePkg != null && pkg != null && pkg != beforePkg) ||
+                curLabel == label
+            if (changed) {
+                try { Thread.sleep(180) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+                break
+            }
+            try { Thread.sleep(80) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); break }
+        }
         return okObserved(cmd, JSONObject().put("via", "pid-events").put("opened_app", label))
     }
 
