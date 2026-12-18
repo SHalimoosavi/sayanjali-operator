@@ -1554,7 +1554,7 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
         } catch (_: Throwable) {
             return
         }
-        val pkg = svc.currentPackageName()
+        val pkg = svc.lastElementPackage ?: svc.currentPackageName()
         val sig = buildString {
             append(pkg).append('|').append(width).append('x').append(height).append('|')
             for (e in list) {

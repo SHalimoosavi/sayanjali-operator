@@ -68,6 +68,8 @@ class FreefallAccessibilityService : AccessibilityService() {
     private val stopSwitch = KillSwitch()
     @Volatile var lastShotError: String? = null
         private set
+    @Volatile var lastElementPackage: String? = null
+        private set
     private var lastPkg: String? = null
     private var lastLabel: String? = null
     private var lastPublishAt = 0L
@@ -1140,7 +1142,8 @@ class FreefallAccessibilityService : AccessibilityService() {
             val wins = windows.sortedByDescending { it.layer }
             for (w in wins) {
                 if (w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
-                    w.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
+                    w.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY ||
+                    w.type == AccessibilityWindowInfo.TYPE_SYSTEM
                 ) continue
                 val r = w.root ?: continue
                 if (r.packageName?.toString() == packageName) continue
@@ -1149,6 +1152,7 @@ class FreefallAccessibilityService : AccessibilityService() {
         } catch (_: Throwable) {
         }
         if (roots.isEmpty()) rootNode()?.let { roots.add(it) }
+        lastElementPackage = roots.firstOrNull()?.packageName?.toString()
         val found = ArrayList<Raw>()
         var visited = 0
         fun walk(node: AccessibilityNodeInfo) {

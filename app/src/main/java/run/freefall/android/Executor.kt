@@ -221,10 +221,6 @@ class Executor(
         if (mode == Mode.GUIDE) return err(cmd, "bad_command: guide mode never acts")
         val table = elements.get(tableId) ?: return err(cmd, "stale_target")
         val entry = table.elements[n] ?: return err(cmd, "stale_target")
-        val curPkg = svc?.currentPackageName()
-        if (table.packageName != null && curPkg != null && table.packageName != curPkg) {
-            return err(cmd, "stale_target")
-        }
         if (!entry.enabled && line !is Line.FocusElement) return err(cmd, "element_disabled")
         val mapping = frames.get(cmd.frameSeq ?: cmd.seq ?: -1) ?: frames.newest()
             ?: return err(cmd, "no_frame_mapping")
