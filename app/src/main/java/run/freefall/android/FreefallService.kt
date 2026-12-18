@@ -145,6 +145,9 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
     private var lastElementLogAt = 0L
     private val ocrLock = Any()
     private var ocrRecognizer: TextRecognizer? = null
+    private var lastOcrAt = 0L
+    private var lastOcrPkg: String? = null
+    private var lastOcrEntries: List<ElementEntry> = emptyList()
     @Volatile private var shizukuCaptureRunning = false
     private var shizukuCaptureThread: Thread? = null
     private var lastFrameW = 1
@@ -414,6 +417,9 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
         lastElementSig = ""
         lastElementTableId = null
         elementSerial = 0
+        lastOcrAt = 0L
+        lastOcrPkg = null
+        lastOcrEntries = emptyList()
 
         val ov = OverlayController(this, prefs, overlayCallbacks)
         val attached = ov.attach()
@@ -1593,7 +1599,7 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
                 rec.process(image)
                     .addOnSuccessListener { t -> got = t; latch.countDown() }
                     .addOnFailureListener { latch.countDown() }
-                if (!latch.await(1800, TimeUnit.MILLISECONDS)) return emptyList()
+                if (!latch.await(1200, TimeUnit.MILLISECONDS)) return emptyList()
             }
             result = got ?: return emptyList()
             val sx = width.toDouble() / bmp.width.coerceAtLeast(1)
@@ -1654,15 +1660,29 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
             !it.title.isNullOrBlank() || !it.label.isNullOrBlank() || !it.placeholder.isNullOrBlank() ||
                 !it.id.isNullOrBlank() || it.role == "textfield"
         }
+        val pkg = svc.lastElementPackage ?: svc.currentPackageName()
         if (list.isEmpty() || useful == 0) {
-            val ocr = ocrElements(jpeg, width, height)
-            if (ocr.isNotEmpty()) {
-                list = ocr
-                truncated = false
-                source = "OCR"
+            val skipOcr = pkg == null || pkg == packageName || pkg == "com.android.systemui"
+            if (!skipOcr) {
+                val nowMs = SystemClock.elapsedRealtime()
+                if (lastOcrPkg == pkg && lastOcrEntries.isNotEmpty() && nowMs - lastOcrAt < 1200) {
+                    // Reuse the cached OCR table instead of running ML Kit on every frame.
+                    list = lastOcrEntries
+                    truncated = false
+                    source = "OCR"
+                } else {
+                    val ocr = ocrElements(jpeg, width, height)
+                    if (ocr.isNotEmpty()) {
+                        lastOcrAt = nowMs
+                        lastOcrPkg = pkg
+                        lastOcrEntries = ocr
+                        list = ocr
+                        truncated = false
+                        source = "OCR"
+                    }
+                }
             }
         }
-        val pkg = svc.lastElementPackage ?: svc.currentPackageName()
         return PreparedTable(list, truncated, source, pkg)
     }
 
