@@ -483,7 +483,7 @@ class MainActivity : Activity(), AgentBus.Listener {
             }
             addView(embeddedCheck)
             addView(fieldLabel("Planner（provider）"))
-            providerInput = field(prefs.provider, "openrouter:anthropic/claude-haiku-5.5")
+            providerInput = field(prefs.provider, "mimo:mimo-v2.6-flash")
             addView(providerInput)
             addView(fieldLabel("安全判定（decider）"))
             deciderInput = field(prefs.decider, "openai:gpt-6-luna")

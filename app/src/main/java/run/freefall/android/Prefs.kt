@@ -130,7 +130,7 @@ class Prefs(context: Context) {
 
     companion object {
         const val DEFAULT_URL = "ws://127.0.0.1:8765/v1/session"
-        const val DEFAULT_PROVIDER = "openrouter:anthropic/claude-haiku-5.5"
+        const val DEFAULT_PROVIDER = "mimo:mimo-v2.6-flash"
         const val DEFAULT_DECIDER = "openai:gpt-6-luna"
         const val DEFAULT_STT = "openai:gpt-4o-mini-transcribe"
     }

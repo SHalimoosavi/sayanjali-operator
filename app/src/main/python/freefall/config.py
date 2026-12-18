@@ -187,7 +187,7 @@ DRIVE_MAX_TURNS = 10
 
 @dataclass
 class Config:
-    provider: str = "openrouter:anthropic/claude-haiku-5.5"  # model_picks.json best overall
+    provider: str = "mimo:mimo-v2.6-flash"  # built-in Xiaomi MiMo (omni-modal, vision) default for Android
     decider: str = "openai:gpt-6-luna"
     dry_run: bool = True
 
