@@ -2490,18 +2490,21 @@ class Brain:
             try:
                 n, stopped = await turn_task
             except Exception as exc:
-                unreadable = self._model_failed and unreadable_reply(exc)
+                no_text = isinstance(exc, ProviderError) and "planner returned no text" in str(exc)
+                unreadable = self._model_failed and (unreadable_reply(exc) or no_text)
                 if unreadable and not reread and self._turn_commands == 0 and not self.killswitch.stopped:
                     # Public #1060: the model server could not read the
                     # reply (Ollama's Qwen tool-call parser) and nothing of
                     # this turn ran, so planning it once more is safe. Once
-                    # per turn; a second failure ends the run below.
+                    # per turn; a second failure ends the run below. MiMo can
+                    # also spend the whole token budget on hidden reasoning and
+                    # end empty; retrying once is safe because nothing ran.
                     reread = True
                     self.print(f"model reply unreadable ({error_text(exc, limit=200)}); planning this turn once more")
                     self._log("turn_retry", turn=turn, error=error_text(exc, limit=500))
                     self.feedback.append(
-                        "Your last reply could not be read by the model server. Answer in plain command "
-                        "lines only, one per line, with no XML or tool-call markup."
+                        "Your last reply contained no command lines. Answer with plain command lines only, "
+                        "one per line, with no XML, tool-call markup or prose."
                     )
                     turn -= 1  # the same turn again
                     continue
@@ -2532,7 +2535,7 @@ class Brain:
                     result.error = f"{step} (the model call failed{tried}: {error_text(exc, limit=200)})"
                 if unreadable and reread:
                     result.error = (
-                        "the model server could not read the model's reply twice in a row, so the task "
+                        "the model returned an unreadable or empty reply twice in a row, so the task "
                         f"stopped ({error_text(exc, limit=200)}). Try again, or pick another model."
                     )
                 if self._model_failed:
