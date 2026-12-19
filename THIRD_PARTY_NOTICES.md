@@ -1,28 +1,18 @@
-## Bundled Python Freefall package
+The Licence column is filled only from metadata that was actually read; otherwise it says "Not verified".
 
-The package at `app/src/main/python/freefall/` contains an MIT license file. Its text is copied verbatim to the repository-root `NOTICE`. The notice names “Freefall contributors” and copyright year 2026. Its scope must not be assumed to extend to the Kotlin application or unrelated third-party components.
-
-## Dependencies identified in build metadata
-
-The Android build declares the following dependencies. Their versions are recorded here for traceability. Individual dependency license texts: Not verified. Complete transitive dependency license set: Not verified.
-
-- OkHttp: `com.squareup.okhttp3:okhttp:4.12.0`
-- Shizuku API and provider: `dev.rikka.shizuku:api:13.1.5`, `dev.rikka.shizuku:provider:13.1.5`
-- Vosk Android: `com.alphacephei:vosk-android:0.3.75`
-- Google ML Kit Chinese text recognition: `com.google.mlkit:text-recognition-chinese:16.0.1`
-- Google ML Kit text recognition: `com.google.mlkit:text-recognition:16.0.1`
-- JUnit: `junit:junit:4.13.2`
-- JSON for JVM tests: `org.json:json:20240303`
-- Bundled Python requirements declared in Gradle: Pillow `11.0.0`, websockets `15.0.1`, httpx `0.29.0`.
-
-## Referenced projects and borrowed patterns
-
-The imported README attributes or references implementation patterns to:
-
-- [Freefall](https://github.com/walidboulanouar/freefall)
-- [MuseDive](https://github.com/MuseDive)
-- [GKD](https://github.com/gkd-kit)
-- [colonelpanic8/freefall](https://github.com/colonelpanic8/freefall)
-- [xiafanb/freefall-android](https://github.com/xiafanb/freefall-android)
-
-Their precise source files, revisions, and applicable license terms: Not verified. Do not treat this list as proof that all imported Kotlin code is licensed for redistribution. Complete a file-level provenance and license review before publishing binaries or redistributing code.
+| Name | Version | Used for | Licence |
+|---|---:|---|---|
+| OkHttp | 4.12.0 | Android HTTP/WebSocket client | Not verified |
+| Shizuku api | 13.1.5 | Shizuku integration | Not verified |
+| Shizuku provider | 13.1.5 | Shizuku integration | Not verified |
+| Vosk Android | 0.3.75 | On-device speech recognition | Not verified |
+| ML Kit text-recognition | 16.0.1 | On-device text recognition | Not verified |
+| ML Kit text-recognition-chinese | 16.0.1 | On-device Chinese text recognition | Not verified |
+| Chaquopy Gradle plugin | 17.2.0 | Embedded Python build/runtime integration | Not verified |
+| Python runtime | 3.13 (via Chaquopy) | Embedded Python brain | Not verified |
+| pillow | 11.0.0 | Python image processing | Not verified |
+| websockets | 15.0.1 | Python WebSocket server | Not verified |
+| httpx | 0.29.0 | Python HTTP client | Not verified |
+| Vosk model vosk-model-small-cn-0.22 | Runtime download | Wake-word recognition; downloaded at runtime from alphacephei.com, not bundled | Not verified |
+| JUnit | 4.13.2 | Tests only | Not verified |
+| org.json | 20240303 | Tests only | Not verified |

@@ -2,6 +2,7 @@
 > **Pre-release research software.** This repository is not a production-ready or security-audited Android automation product. Do not use it with sensitive accounts or for financial, messaging, purchasing, deletion, or other consequential actions. Review the source, permissions, data flows, and safety limitations before building or installing it. The Kotlin source's licensing status has not been established; do not assume the Python MIT notice licenses the Android application.
 
 # Freehand
+> Pre-release fork under active redesign. It can read the screen and perform actions on a phone: use it only on a test device. Provenance and licence status: docs/PROVENANCE.md. Security reporting: SECURITY.md.
 
 English · [中文](README.zh-CN.md)
 

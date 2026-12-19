@@ -1,14 +1,38 @@
-The Android application in this repository was imported from [adra2n/freefall-android](https://github.com/adra2n/freefall-android), at upstream commit [d002366](https://github.com/adra2n/freefall-android/commit/d002366). The import preserves the upstream Git commit history available at that revision. The repository's `main` branch was initialized at the corresponding commit object.
+# Source provenance
 
-The imported project identifies itself as Freehand, package `run.freefall.android`, version `0.3.0`. Its README describes an Android/Kotlin client and an embedded Python 3.13 brain based on the separate [walidboulanouar/freefall](https://github.com/walidboulanouar/freefall) project, with Android-specific changes.
+## Purpose
 
-## Licensing status
+This document records where code in this repository comes from, as evidenced by repository files. It is not legal advice.
 
-- The bundled Python package contains `app/src/main/python/freefall/LICENSE`, an MIT license notice naming “Freefall contributors” and copyright year 2026. A verbatim copy is provided at the repository root as `NOTICE` for visibility. This notice is evidence for the Python package only; it does not establish the license of the Kotlin application or every other file.
-- Root-level application license: Not verified.
-- Kotlin application license: Not verified. Do not infer permission to redistribute, relicense, or reuse Kotlin source from the Python package's MIT notice.
-- Referenced projects' applicable license terms: Not verified. The README identifies patterns or code associated with MuseDive, GKD, `colonelpanic8/freefall`, and `xiafanb/freefall-android`; see `THIRD_PARTY_NOTICES.md`.
+## Source snapshot
 
-## Evidence and limitations
+This repository began as a snapshot of github.com/adra2n/freefall-android at commit d002366. The archive used for the first review had no git history.
 
-The import's Git commit object resolves to full SHA `d002366573b0f98cc4e71f91ec18afd699a4c96c`. The initial source review is based on repository contents and README statements, not a clean-room provenance audit. File-level attribution, copyright ownership, all transitive dependency licenses, and permission to redistribute the Kotlin application remain unverified.
+## Components and evidence
+
+| Component | Location | What the repository says | Licence evidence |
+|---|---|---|---|
+| Python brain | app/src/main/python/freefall/ | README.md says it is vendored from upstream Freefall (github.com/walidboulanouar/freefall), synced to upstream main 6557f21, with Android patches in brain/loop.py, brain/prompt.py, commands.py, platforms.py, safety/gate.py, server/session.py. | MIT licence file in that folder, "Copyright (c) 2026 Freefall contributors". |
+| Kotlin client | app/src/main/java/run/freefall/android/ | core/Commands.kt says it is ported from upstream Rust clients/core/src/lines.rs. | No licence file covers the Kotlin code. Not verified. |
+| Shizuku user service | DeviceControlService.kt | Header comment says the input primitives come from colonelpanic8/freefall (ShizukuControlUserService). | Not verified. |
+| Key encryption and log export | README.md | README.md says "borrowed from xiafanb/freefall-android". | Not verified. |
+| Accessibility screenshots, IME text commit, interaction touches | README.md | README.md says "borrowed from MuseDive" and "MuseDive-inspired". | Not verified. |
+| Keep-alive pattern | README.md | README.md says "GKD-style". | No code attribution found. |
+| Pointer pacing | app/src/main/python/freefall/point/dexter.py | Docstring says ported from Dexter's step player. | Not verified. |
+| Gradle wrapper scripts | gradlew and gradlew.bat | Apache-2.0 headers in both files. | Apache-2.0 headers are present in both scripts. |
+
+## Licence status
+
+No project-wide licence is granted by this repository yet. The MIT licence in app/src/main/python/freefall/LICENSE applies to that package only. The project's own licence is not yet chosen and depends on verifying the Kotlin code's licence and a Founder decision. Pull requests from outside contributors are not accepted until a licence is chosen.
+
+## Open questions
+
+1. Licence of the Kotlin code in adra2n/freefall-android.
+2. Licences of colonelpanic8/freefall, xiafanb/freefall-android and MuseDive.
+3. Whether code or only ideas were taken from them.
+4. Origin of the Dexter-derived code.
+5. The project's own licence (Founder decision).
+
+## Branding note
+
+Freefall, Freehand, run.freefall.android, FREEFALL_* variables and ~/.freefall are inherited identifiers; renaming is planned for a later phase.
