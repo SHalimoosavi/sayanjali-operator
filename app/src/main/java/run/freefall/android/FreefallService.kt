@@ -454,7 +454,9 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
             caps.add("draw")
             caps.add("draw.visible")
         }
-        elementsEnabled = useEmbedded && FreefallAccessibilityService.isReady()
+        // Announce ax.elements up front: if accessibility connects a moment after
+        // the session is created, tables start flowing without a missing capability.
+        elementsEnabled = useEmbedded
         if (elementsEnabled) caps.add("ax.elements")
         val c = BrainClient(
             url = url,
@@ -471,6 +473,7 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
             ax = { FreefallAccessibilityService.instance },
             now = { c.now() },
             onPointer = { x, y -> onPointerMoved(x, y) },
+            native = AndroidNative(applicationContext),
         )
         recorder = VoiceRecorder(
             context = this,

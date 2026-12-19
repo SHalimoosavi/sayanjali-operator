@@ -39,6 +39,7 @@ class Executor(
     private val ax: () -> FreefallAccessibilityService?,
     private val now: () -> Double,
     private val onPointer: (Double, Double) -> Unit,
+    private val native: AndroidNative? = null,
 ) {
     fun run(cmd: WireCommand, sessionMode: Mode, driveConsent: Boolean, stopped: Boolean): CommandResult {
         if (stopped) return err(cmd, "bad_command: stopped by the user")
@@ -49,6 +50,11 @@ class Executor(
         }
         if (line.isNative()) return native(cmd, line, sessionMode, driveConsent)
         if (!line.postsInput()) return ok(cmd, "noop")
+        if (line is Line.Open) {
+            // App launch uses the application context, not accessibility.
+            Safety.checkMode(sessionMode, cmd.mode, driveConsent, true)?.let { return err(cmd, it) }
+            return open(cmd, line, sessionMode)
+        }
         val service = ax()
         Safety.checkMode(sessionMode, cmd.mode, driveConsent, service != null)?.let { return err(cmd, it) }
         if (line.isElement()) return element(cmd, line, sessionMode, service)
@@ -56,7 +62,6 @@ class Executor(
             if (sessionMode == Mode.DRY_RUN) return dryRun(cmd, listOf("release all"))
             return okObserved(cmd, JSONObject().put("via", "hid-events").put("released", JSONArray()))
         }
-        if (line is Line.Open) return open(cmd, line, sessionMode)
         val seq = cmd.frameSeq ?: cmd.seq ?: return err(cmd, "no_frame_mapping")
         val mapping = frames.get(seq) ?: return err(cmd, "no_frame_mapping")
         if (sessionMode == Mode.DRY_RUN) return dryRun(cmd, planned(line, mapping))
@@ -84,22 +89,21 @@ class Executor(
      * volume, brightness, flashlight).
      */
     private fun native(cmd: WireCommand, line: Line, mode: Mode, driveConsent: Boolean): CommandResult {
-        val svc = ax()
-        Safety.checkMode(mode, cmd.mode, driveConsent, svc != null)?.let { return err(cmd, it) }
+        val actions = native ?: return err(cmd, "no_target_app")
+        Safety.checkMode(mode, cmd.mode, driveConsent, true)?.let { return err(cmd, it) }
         if (mode == Mode.DRY_RUN) return dryRun(cmd, listOf(cmd.line.trim()))
-        if (svc == null) return err(cmd, "no_target_app")
         return try {
             val observed = when (line) {
-                is Line.Alarm -> svc.setAlarm(line.hour, line.minute, line.label, line.days)
-                is Line.Timer -> svc.setTimer(line.seconds, line.label)
-                is Line.Sms -> svc.sendSms(line.number, line.text)
-                is Line.Call -> svc.dial(line.number)
-                is Line.Url -> svc.openUrl(line.url)
-                is Line.Volume -> svc.setVolume(line.value)
-                is Line.Brightness -> svc.setBrightness(line.value)
-                is Line.Flashlight -> svc.setFlashlight(line.on)
-                is Line.Navigate -> svc.navigate(line.place)
-                is Line.Share -> svc.shareText(line.text)
+                is Line.Alarm -> actions.setAlarm(line.hour, line.minute, line.label, line.days)
+                is Line.Timer -> actions.setTimer(line.seconds, line.label)
+                is Line.Sms -> actions.sendSms(line.number, line.text)
+                is Line.Call -> actions.dial(line.number)
+                is Line.Url -> actions.openUrl(line.url)
+                is Line.Volume -> actions.setVolume(line.value)
+                is Line.Brightness -> actions.setBrightness(line.value)
+                is Line.Flashlight -> actions.setFlashlight(line.on)
+                is Line.Navigate -> actions.navigate(line.place)
+                is Line.Share -> actions.shareText(line.text)
                 else -> return err(cmd, "bad_command: not a native command")
             }
             okObserved(cmd, observed)
@@ -175,10 +179,11 @@ class Executor(
 
     private fun open(cmd: WireCommand, line: Line.Open, mode: Mode): CommandResult {
         if (mode == Mode.DRY_RUN) return dryRun(cmd, listOf("open"))
-        val svc = ax() ?: return err(cmd, "no_target_app")
-        val beforePkg = svc.foregroundPackage()
-        val beforeLabel = svc.currentLabel()
-        val targetPkg = svc.resolveOpenPackage(line.target)
+        val actions = native ?: return err(cmd, "no_target_app")
+        val svc = ax()
+        val beforePkg = svc?.foregroundPackage()
+        val beforeLabel = svc?.currentLabel()
+        val targetPkg = actions.resolveOpenPackage(line.target)
         val want = line.target.trim().lowercase(Locale.ROOT)
         val cur = beforeLabel?.trim()?.lowercase(Locale.ROOT)
         val sameApp = (targetPkg != null && beforePkg != null && targetPkg == beforePkg) ||
@@ -191,24 +196,28 @@ class Executor(
             )
         }
         val label = try {
-            svc.openTarget(line.target)
+            actions.openTarget(line.target)
         } catch (e: FreefallAccessibilityService.BadOpen) {
             return err(cmd, "open_not_found: ${e.message.orEmpty()}")
         }
-        // Wait for the launched app to actually reach the foreground (cold starts can take seconds).
-        val deadline = SystemClock.uptimeMillis() + 3000
-        while (SystemClock.uptimeMillis() < deadline) {
-            val pkg = svc.foregroundPackage()
-            val curLabel = svc.currentLabel()
-            val changed = (targetPkg != null && pkg == targetPkg) ||
-                (beforePkg == null && pkg != null) ||
-                (beforePkg != null && pkg != null && pkg != beforePkg) ||
-                curLabel == label
-            if (changed) {
-                try { Thread.sleep(180) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
-                break
+        if (svc != null) {
+            // Wait for the launched app to actually reach the foreground (cold starts can take seconds).
+            val deadline = SystemClock.uptimeMillis() + 3000
+            while (SystemClock.uptimeMillis() < deadline) {
+                val pkg = svc.foregroundPackage()
+                val curLabel = svc.currentLabel()
+                val changed = (targetPkg != null && pkg == targetPkg) ||
+                    (beforePkg == null && pkg != null) ||
+                    (beforePkg != null && pkg != null && pkg != beforePkg) ||
+                    curLabel == label
+                if (changed) {
+                    try { Thread.sleep(180) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+                    break
+                }
+                try { Thread.sleep(80) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); break }
             }
-            try { Thread.sleep(80) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); break }
+        } else {
+            try { Thread.sleep(700) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
         }
         return okObserved(cmd, JSONObject().put("via", "pid-events").put("opened_app", label))
     }
