@@ -14,6 +14,12 @@ val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) FileInputStream(keystorePropsFile).use { load(it) }
 }
 
+// Host Python used by Chaquopy at build time: Gradle property chaquopy.buildPython,
+// then environment variable CHAQUOPY_BUILD_PYTHON, then python3.13 on PATH.
+val chaquopyBuildPython: String = (findProperty("chaquopy.buildPython") as String?)
+    ?: System.getenv("CHAQUOPY_BUILD_PYTHON")
+    ?: "python3.13"
+
 android {
     namespace = "run.freefall.android"
     compileSdk = 34
@@ -64,7 +70,7 @@ android {
 chaquopy {
     defaultConfig {
         version = "3.13"
-        buildPython("/usr/local/bin/python3.13")
+        buildPython(chaquopyBuildPython)
         pip {
             install("pillow==11.0.0")
             install("websockets==15.0.1")

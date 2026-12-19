@@ -23,12 +23,10 @@ Android app (Freehand) for [Freefall](https://github.com/walidboulanouar/freefal
 
 ## Build
 
-Requirements: JDK 17+, Android SDK 34 + NDK (`local.properties` points at `/usr/local/share/android-commandlinetools`), Python 3.13 (`/usr/local/bin/python3.13`), and network access on first build (Chaquopy runtime/wheels, Gradle resolves Shizuku/Vosk).
+Requirements: JDK 17, Android SDK platform 34 (set sdk.dir in local.properties or ANDROID_HOME), Python 3.13 on the build machine, and network access on the first build. Chaquopy finds the build Python via the Gradle property chaquopy.buildPython, then the environment variable CHAQUOPY_BUILD_PYTHON, then python3.13 on PATH.
 
 ```bash
-cd freefall-android
-JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home \
-  ./gradlew testDebugUnitTest assembleDebug
+./gradlew testDebugUnitTest assembleDebug
 ```
 
 - Output: `app/build/outputs/apk/debug/app-debug.apk` (package `run.freefall.android`, minSdk 29, targetSdk 34, ABIs arm64-v8a + x86_64, about 67 MB including ~20 MB Vosk native libs).
