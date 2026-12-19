@@ -1,3 +1,6 @@
+> [!WARNING]
+> **Pre-release research software.** This repository is not a production-ready or security-audited Android automation product. Do not use it with sensitive accounts or for financial, messaging, purchasing, deletion, or other consequential actions. Review the source, permissions, data flows, and safety limitations before building or installing it. The Kotlin source's licensing status has not been established; do not assume the Python MIT notice licenses the Android application.
+
 # Freehand
 
 English · [中文](README.zh-CN.md)
