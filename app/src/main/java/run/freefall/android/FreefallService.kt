@@ -31,6 +31,7 @@ import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import org.json.JSONObject
@@ -58,6 +59,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
 /**
@@ -145,6 +147,7 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
     private var lastElementLogAt = 0L
     private val ocrLock = Any()
     private var ocrRecognizer: TextRecognizer? = null
+    private var latinRecognizer: TextRecognizer? = null
     private val ocrWorker = Executors.newSingleThreadExecutor { r ->
         Thread(r, "freefall-ocr").apply { isDaemon = true }
     }
@@ -612,7 +615,9 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
             elementTables.clear()
             synchronized(ocrLock) {
                 runCatching { ocrRecognizer?.close() }
+                runCatching { latinRecognizer?.close() }
                 ocrRecognizer = null
+                latinRecognizer = null
             }
             synchronized(frames) { frames.clear() }
             brainLabel = "Idle"
@@ -1589,7 +1594,7 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
         }
     }
 
-    /** On-device Chinese/English OCR -> numbered elements when the app hides its AX tree (WeChat). */
+    /** On-device Chinese + Latin OCR in parallel -> numbered elements when the app hides its AX tree. */
     private fun ocrElements(jpeg: ByteArray, width: Int, height: Int): List<ElementEntry> {
         val bmp = try {
             BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
@@ -1597,42 +1602,77 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
             null
         } ?: return emptyList()
         try {
-            val result: Text?
-            val latch = CountDownLatch(1)
-            var got: Text? = null
+            val zh = AtomicReference<Text?>()
+            val latin = AtomicReference<Text?>()
+            val latch = CountDownLatch(2)
+            val image = InputImage.fromBitmap(bmp, 0)
             synchronized(ocrLock) {
-                val rec = ocrRecognizer ?: TextRecognition.getClient(
+                val zhRec = ocrRecognizer ?: TextRecognition.getClient(
                     ChineseTextRecognizerOptions.Builder().build(),
                 ).also { ocrRecognizer = it }
-                val image = InputImage.fromBitmap(bmp, 0)
-                rec.process(image)
-                    .addOnSuccessListener { t -> got = t; latch.countDown() }
+                val latinRec = latinRecognizer ?: TextRecognition.getClient(
+                    TextRecognizerOptions.DEFAULT_OPTIONS,
+                ).also { latinRecognizer = it }
+                zhRec.process(image)
+                    .addOnSuccessListener { t -> zh.set(t); latch.countDown() }
                     .addOnFailureListener { latch.countDown() }
-                if (!latch.await(1200, TimeUnit.MILLISECONDS)) return emptyList()
+                latinRec.process(image)
+                    .addOnSuccessListener { t -> latin.set(t); latch.countDown() }
+                    .addOnFailureListener { latch.countDown() }
+                latch.await(1400, TimeUnit.MILLISECONDS)
             }
-            result = got ?: return emptyList()
             val sx = width.toDouble() / bmp.width.coerceAtLeast(1)
             val sy = height.toDouble() / bmp.height.coerceAtLeast(1)
             data class Box(val text: String, val x: Int, val y: Int, val w: Int, val h: Int)
             val boxes = ArrayList<Box>()
-            for (block in result.textBlocks) {
-                for (line in block.lines) {
-                    val text = line.text.trim().replace(Regex("\\s+"), " ")
-                    if (text.isEmpty() || text.length > 120) continue
-                    val r = line.boundingBox ?: continue
-                    val fx = (r.left * sx).roundToInt().coerceAtLeast(0)
-                    val fy = (r.top * sy).roundToInt().coerceAtLeast(0)
-                    val fw = (r.width() * sx).roundToInt().coerceAtLeast(1)
-                    val fh = (r.height() * sy).roundToInt().coerceAtLeast(1)
-                    if (fw * fh < 16) continue
-                    val cx = fx + fw / 2
-                    val cy = fy + fh / 2
-                    if (cx !in 0 until width || cy !in 0 until height) continue
-                    boxes.add(Box(text, fx, fy, fw, fh))
+            fun add(result: Text?) {
+                if (result == null) return
+                for (block in result.textBlocks) {
+                    for (line in block.lines) {
+                        val text = line.text.trim().replace(Regex("\\s+"), " ")
+                        if (text.isEmpty() || text.length > 120) continue
+                        val r = line.boundingBox ?: continue
+                        val fx = (r.left * sx).roundToInt().coerceAtLeast(0)
+                        val fy = (r.top * sy).roundToInt().coerceAtLeast(0)
+                        val fw = (r.width() * sx).roundToInt().coerceAtLeast(1)
+                        val fh = (r.height() * sy).roundToInt().coerceAtLeast(1)
+                        if (fw * fh < 16) continue
+                        val cx = fx + fw / 2
+                        val cy = fy + fh / 2
+                        if (cx !in 0 until width || cy !in 0 until height) continue
+                        boxes.add(Box(text, fx, fy, fw, fh))
+                    }
                 }
             }
-            boxes.sortWith(compareBy<Box> { it.y }.thenBy { it.x })
-            return boxes.take(90).mapIndexed { i, b ->
+            add(zh.get())
+            add(latin.get())
+            if (boxes.isEmpty()) return emptyList()
+            // Both recognizers read the same lines; keep one box per region,
+            // preferring the longer / CJK reading.
+            fun score(s: String) = s.length * 2 + s.count { it.code in 0x4e00..0x9fff }
+            val merged = ArrayList<Box>()
+            for (b in boxes) {
+                val hit = merged.indexOfFirst { o ->
+                    val ix = minOf(o.x + o.w, b.x + b.w) - maxOf(o.x, b.x)
+                    val iy = minOf(o.y + o.h, b.y + b.h) - maxOf(o.y, b.y)
+                    if (ix <= 0 || iy <= 0) return@indexOfFirst false
+                    val inter = ix.toLong() * iy
+                    val small = minOf(o.w.toLong() * o.h, b.w.toLong() * b.h).coerceAtLeast(1)
+                    inter * 100 / small >= 55
+                }
+                if (hit < 0) {
+                    merged.add(b)
+                } else if (score(b.text) > score(merged[hit].text)) {
+                    val o = merged[hit]
+                    val left = minOf(o.x, b.x)
+                    val top = minOf(o.y, b.y)
+                    val right = maxOf(o.x + o.w, b.x + b.w)
+                    val bottom = maxOf(o.y + o.h, b.y + b.h)
+                    merged[hit] = Box(b.text, left, top, right - left, bottom - top)
+                }
+            }
+            merged.sortWith(compareBy<Box> { it.y }.thenBy { it.x })
+            return merged.take(90).mapIndexed { i, b ->
                 ElementEntry(
                     n = i + 1, role = "text", title = b.text,
                     x = b.x, y = b.y, w = b.w, h = b.h,

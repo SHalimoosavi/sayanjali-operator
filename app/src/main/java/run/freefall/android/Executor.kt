@@ -176,11 +176,14 @@ class Executor(
     private fun open(cmd: WireCommand, line: Line.Open, mode: Mode): CommandResult {
         if (mode == Mode.DRY_RUN) return dryRun(cmd, listOf("open"))
         val svc = ax() ?: return err(cmd, "no_target_app")
-        val beforePkg = svc.currentPackageName()
+        val beforePkg = svc.foregroundPackage()
         val beforeLabel = svc.currentLabel()
+        val targetPkg = svc.resolveOpenPackage(line.target)
         val want = line.target.trim().lowercase(Locale.ROOT)
         val cur = beforeLabel?.trim()?.lowercase(Locale.ROOT)
-        if (cur != null && cur.isNotEmpty() && (cur == want || cur.contains(want) || want.contains(cur))) {
+        val sameApp = (targetPkg != null && beforePkg != null && targetPkg == beforePkg) ||
+            (cur != null && cur.isNotEmpty() && (cur == want || cur.contains(want) || want.contains(cur)))
+        if (sameApp) {
             AgentBus.log("open \"${line.target}\"：应用已在前台，跳过重复启动")
             return okObserved(
                 cmd,
@@ -195,9 +198,10 @@ class Executor(
         // Wait for the launched app to actually reach the foreground (cold starts can take seconds).
         val deadline = SystemClock.uptimeMillis() + 3000
         while (SystemClock.uptimeMillis() < deadline) {
-            val pkg = svc.currentPackageName()
+            val pkg = svc.foregroundPackage()
             val curLabel = svc.currentLabel()
-            val changed = (beforePkg == null && pkg != null) ||
+            val changed = (targetPkg != null && pkg == targetPkg) ||
+                (beforePkg == null && pkg != null) ||
                 (beforePkg != null && pkg != null && pkg != beforePkg) ||
                 curLabel == label
             if (changed) {

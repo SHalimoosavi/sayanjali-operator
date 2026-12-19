@@ -82,6 +82,7 @@ dependencies {
     implementation("com.alphacephei:vosk-android:0.3.75")
     // On-device OCR fallback for apps that hide their accessibility tree (WeChat).
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

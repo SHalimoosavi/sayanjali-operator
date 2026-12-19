@@ -2,6 +2,7 @@ package run.freefall.android
 
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -79,6 +80,15 @@ class FreefallAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         lastPkg = null
+        // Some apps mark result text as not important for accessibility; keep it
+        // visible and re-apply at runtime in case the service config was stale.
+        serviceInfo?.let { info ->
+            val want = AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+            if (info.flags and want == 0) {
+                info.flags = info.flags or want
+                serviceInfo = info
+            }
+        }
         PrivilegedShell.init(applicationContext)
         listener?.onAccessibilityReadyChanged(true)
     }
@@ -179,7 +189,7 @@ class FreefallAccessibilityService : AccessibilityService() {
     }
 
     private fun publishForeground(eventPkg: String? = null) {
-        val pkg = (eventPkg ?: lastPkg)?.takeIf { it != packageName } ?: return
+        val pkg = (eventPkg ?: lastPkg)?.takeIf { it != packageName && it != "com.android.systemui" } ?: return
         val label = labelForPackage(pkg) ?: lastLabel ?: return
         val changedPkg = pkg != lastPkg || label != lastLabel
         if (changedPkg) {
@@ -206,6 +216,13 @@ class FreefallAccessibilityService : AccessibilityService() {
 
     fun currentLabel(): String? = lastLabel
     fun currentPackageName(): String? = lastPkg
+
+    /** Active app package without system UI / our own overlay events. */
+    fun foregroundPackage(): String? {
+        val p = lastPkg
+        if (!p.isNullOrEmpty() && p != packageName && p != "com.android.systemui") return p
+        return lastElementPackage?.takeIf { it != packageName && it != "com.android.systemui" }
+    }
 
     fun labelForPackage(pkg: String): String? = try {
         val pm = packageManager
@@ -803,6 +820,68 @@ class FreefallAccessibilityService : AccessibilityService() {
      * the default handler. Mirrors the `open "..."` line of the desktop clients.
      * Returns the opened app's display name for `observed.opened_app`.
      */
+    private fun openAliasKeywords(lower: String): List<String>? = when (lower) {
+        "settings", "设置", "設定", "系统设置", "系統設定" -> listOf("settings")
+        "camera", "相机", "相機" -> listOf("camera")
+        "phone", "dialer", "电话", "電話", "拨号" -> listOf("dialer", "phone")
+        "clock", "alarm", "时钟", "時鐘", "闹钟", "鬧鐘" -> listOf("clock", "alarm")
+        "sms", "mms", "messages", "messaging", "短信", "信息", "消息", "訊息" ->
+            listOf("mms", "messaging", "sms", "message")
+        "wechat", "weixin", "微信" -> listOf("tencent.mm")
+        "contacts", "联系人", "聯絡人", "通讯录", "通訊錄" -> listOf("contacts", "dialer")
+        else -> null
+    }
+
+    private fun openAliasIntent(lower: String): Intent? = when (lower) {
+        "settings", "设置", "設定", "系统设置", "系統設定" -> Intent("android.settings.SETTINGS")
+        "camera", "相机", "相機" -> Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+        "phone", "dialer", "电话", "電話", "拨号" -> Intent(Intent.ACTION_DIAL)
+        "clock", "alarm", "时钟", "時鐘", "闹钟", "鬧鐘" -> Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS)
+        "sms", "mms", "messages", "messaging", "短信", "信息", "消息", "訊息" ->
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING)
+        "contacts", "联系人", "聯絡人", "通讯录", "通訊錄" ->
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CONTACTS)
+        else -> null
+    }
+
+    /** Package that `open "..."` resolves to, without launching it; null when unknown. */
+    fun resolveOpenPackage(target: String): String? {
+        val t = target.trim()
+        val lower = t.lowercase()
+        val pm = packageManager
+        if (lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("mailto:") || lower.startsWith("tel:")) {
+            return try { pm.resolveActivity(Intent(Intent.ACTION_VIEW, Uri.parse(t)), 0)?.activityInfo?.packageName } catch (_: Throwable) { null }
+        }
+        if (Regex("^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+(/\\S*)?$").matches(t) && !t.contains(' ')) {
+            val host = t.substringBefore('/').substringBefore(':')
+            if (host.substringAfterLast('.').length in 2..24) {
+                return try { pm.resolveActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://$t")), 0)?.activityInfo?.packageName } catch (_: Throwable) { null }
+            }
+        }
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val resolved = try { pm.queryIntentActivities(launcher, 0) } catch (_: Throwable) { emptyList() }
+        val matches = resolved.filter { ri ->
+            val label = ri.loadLabel(pm)?.toString().orEmpty()
+            label.equals(t, ignoreCase = true) ||
+                ri.activityInfo.packageName.equals(t, ignoreCase = true) ||
+                ri.activityInfo.name.equals(t, ignoreCase = true)
+        }
+        if (matches.isNotEmpty()) return matches.map { it.activityInfo.packageName }.distinct().singleOrNull()
+        val aliasKeywords = openAliasKeywords(lower)
+        if (aliasKeywords != null) {
+            val byPkg = resolved.filter { ri ->
+                val p = ri.activityInfo.packageName.lowercase()
+                aliasKeywords.any { p.contains(it) }
+            }
+            val pkgs = byPkg.map { it.activityInfo.packageName }.distinct()
+            if (pkgs.size == 1) return pkgs.first()
+            openAliasIntent(lower)?.let { ai ->
+                return try { pm.resolveActivity(ai, 0)?.activityInfo?.packageName } catch (_: Throwable) { null }
+            }
+        }
+        return if (pm.getLaunchIntentForPackage(t) != null) t else null
+    }
+
     @Throws(BadOpen::class)
     fun openTarget(target: String): String {
         val t = target.trim()
@@ -854,17 +933,7 @@ class FreefallAccessibilityService : AccessibilityService() {
         // Localized system apps ("设置", "时钟"): an English/Chinese alias first
         // finds a launcher app by package keyword, then falls back to the
         // standard intent (e.g. Settings even when only "设置" exists).
-        val aliasKeywords: List<String>? = when (lower) {
-            "settings", "设置", "設定", "系统设置", "系統設定" -> listOf("settings")
-            "camera", "相机", "相機" -> listOf("camera")
-            "phone", "dialer", "电话", "電話", "拨号" -> listOf("dialer", "phone")
-            "clock", "alarm", "时钟", "時鐘", "闹钟", "鬧鐘" -> listOf("clock", "alarm")
-            "sms", "mms", "messages", "messaging", "短信", "信息", "消息", "訊息" ->
-                listOf("mms", "messaging", "sms", "message")
-            "wechat", "weixin", "微信" -> listOf("tencent.mm")
-            "contacts", "联系人", "聯絡人", "通讯录", "通訊錄" -> listOf("contacts", "dialer")
-            else -> null
-        }
+        val aliasKeywords: List<String>? = openAliasKeywords(lower)
         if (aliasKeywords != null) {
             val byPkg = resolved.filter { ri ->
                 val p = ri.activityInfo.packageName.lowercase()
@@ -872,17 +941,7 @@ class FreefallAccessibilityService : AccessibilityService() {
             }
             val pkgs = byPkg.map { it.activityInfo.packageName }.distinct()
             if (pkgs.size == 1) return launchMatch(byPkg.first())
-            val aliasIntent: Intent? = when (lower) {
-                "settings", "设置", "設定", "系统设置", "系統設定" -> Intent("android.settings.SETTINGS")
-                "camera", "相机", "相機" -> Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
-                "phone", "dialer", "电话", "電話", "拨号" -> Intent(Intent.ACTION_DIAL)
-                "clock", "alarm", "时钟", "時鐘", "闹钟", "鬧鐘" -> Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS)
-                "sms", "mms", "messages", "messaging", "短信", "信息", "消息", "訊息" ->
-                    Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING)
-                "contacts", "联系人", "聯絡人", "通讯录", "通訊錄" ->
-                    Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CONTACTS)
-                else -> null
-            }
+            val aliasIntent: Intent? = openAliasIntent(lower)
             if (aliasIntent != null) {
                 val label = try {
                     pm.resolveActivity(aliasIntent, 0)?.loadLabel(pm)?.toString()
