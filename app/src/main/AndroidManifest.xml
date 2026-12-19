@@ -14,8 +14,6 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- alarm / timer native commands: AlarmClock.ACTION_SET_ALARM / ACTION_SET_TIMER -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
-    <!-- sms native command (runtime permission requested in the 权限 page) -->
-    <uses-permission android:name="android.permission.SEND_SMS" />
     <!-- brightness native command (special access granted on the 权限 page) -->
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
 

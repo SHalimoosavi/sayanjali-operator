@@ -96,7 +96,7 @@ class Executor(
             val observed = when (line) {
                 is Line.Alarm -> actions.setAlarm(line.hour, line.minute, line.label, line.days)
                 is Line.Timer -> actions.setTimer(line.seconds, line.label)
-                is Line.Sms -> actions.sendSms(line.number, line.text)
+                is Line.Sms -> actions.openSmsComposer(line.number, line.text)
                 is Line.Call -> actions.dial(line.number)
                 is Line.Url -> actions.openUrl(line.url)
                 is Line.Volume -> actions.setVolume(line.value)

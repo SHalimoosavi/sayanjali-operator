@@ -45,7 +45,6 @@ class MainActivity : Activity(), AgentBus.Listener {
         private const val REQ_CAPTURE = 1001
         private const val REQ_MIC = 1002
         private const val REQ_NOTIF = 1003
-        private const val REQ_SMS = 1004
         private const val REQ_EXPORT_LOG = 1005
         private const val REQ_SHIZUKU = 3001
 
@@ -434,7 +433,7 @@ class MainActivity : Activity(), AgentBus.Listener {
             addView(textView("快速上手", 12f, MUTED, bold = true))
             addView(textView(
                 "1. 在「设置」配置 Brain 与模型 Key；\n" +
-                    "2. 在「权限」选择安全模式，授权麦克风、悬浮窗、无障碍，以及短信/修改系统设置（按需）；\n" +
+                    "2. 在「权限」选择安全模式，授权麦克风、悬浮窗、无障碍，以及修改系统设置（按需）；\n" +
                     "3. 回到这里点「开始（授权录屏）」，然后按住说话、开启连续对话，或输入请求。\n" +
                     "支持的原生命令：闹钟、计时器、短信、拨号、网址、导航、分享、音量、亮度、手电筒。",
                 12f, MUTED,
@@ -619,9 +618,6 @@ class MainActivity : Activity(), AgentBus.Listener {
             })
             addView(permRow("a11y", "无障碍服务", "读取界面、截图(Android 11+)、点击输入、音量下键×2暂停；Android 13+ 侧载需先在应用信息 ⋮ 允许受限设置", "去开启") {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            })
-            addView(permRow("sms", "短信", "sms 原生命令：发送短信", "授权") {
-                requestPermissions(arrayOf(Manifest.permission.SEND_SMS), REQ_SMS)
             })
             addView(permRow("writesettings", "修改系统设置", "brightness 原生命令：调节屏幕亮度", "授权") {
                 startActivity(
@@ -949,7 +945,6 @@ class MainActivity : Activity(), AgentBus.Listener {
         setPerm("mic", checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
         setPerm("overlay", Settings.canDrawOverlays(this))
         setPerm("a11y", FreefallAccessibilityService.isReady() || accessibilityEnabled())
-        setPerm("sms", checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED)
         setPerm("writesettings", Settings.System.canWrite(this))
         val notifOk = Build.VERSION.SDK_INT < 33 ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -1000,8 +995,6 @@ class MainActivity : Activity(), AgentBus.Listener {
         val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
         if (requestCode == REQ_MIC) {
             AgentBus.log(if (granted) "已授予麦克风权限" else "麦克风权限未授予：按住说话不可用")
-        } else if (requestCode == REQ_SMS) {
-            AgentBus.log(if (granted) "已授予短信权限" else "短信权限未授予：sms 命令不可用")
         }
     }
 

@@ -1,20 +1,16 @@
 package run.freefall.android
 
-import android.Manifest
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.AlarmClock
 import android.provider.Settings
-import android.telephony.SmsManager
 import org.json.JSONObject
 import run.freefall.android.FreefallAccessibilityService.BadOpen
 import java.util.Calendar
@@ -235,24 +231,13 @@ class AndroidNative(private val context: Context) {
 
     private var torchCameraId: String? = null
 
-    /** Android native SMS through SmsManager (needs the SEND_SMS runtime permission). */
+    /** Opens the system SMS composer with number and text filled in. The user must press Send. */
     @Throws(BadOpen::class)
-    fun sendSms(number: String, text: String): JSONObject {
-        if (context.checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
-            throw BadOpen("SEND_SMS permission is not granted; grant 短信 in the Freehand app's 权限 page")
-        }
-        try {
-            @Suppress("DEPRECATION")
-            val sms = if (Build.VERSION.SDK_INT >= 31) context.getSystemService(SmsManager::class.java) else SmsManager.getDefault()
-            val parts = sms.divideMessage(text)
-            if (parts.size > 1) sms.sendMultipartTextMessage(number, null, parts, null, null)
-            else sms.sendTextMessage(number, null, text, null, null)
-        } catch (e: SecurityException) {
-            throw BadOpen("SEND_SMS permission is not granted: ${e.message}")
-        } catch (e: Exception) {
-            throw BadOpen("SMS failed: ${e.message}")
-        }
-        return JSONObject().put("via", "pid-events").put("sms_to", number).put("chars", text.length)
+    fun openSmsComposer(number: String, text: String): JSONObject {
+        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(number)))
+            .putExtra("sms_body", text)
+        launchOrThrow(intent, "sms $number")
+        return JSONObject().put("via", "pid-events").put("sms_composer_opened", number).put("chars", text.length)
     }
 
     /** Open the dialer with the number filled in (ACTION_DIAL needs no permission). */

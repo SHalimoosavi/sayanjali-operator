@@ -1,6 +1,5 @@
 package run.freefall.android
 
-import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
@@ -8,7 +7,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.Bitmap
@@ -23,7 +21,6 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.Settings
-import android.telephony.SmsManager
 import android.view.Display
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
@@ -1024,25 +1021,7 @@ class FreefallAccessibilityService : AccessibilityService() {
 
     private var torchCameraId: String? = null
 
-    /** Android native SMS through SmsManager (needs the SEND_SMS runtime permission). */
-    @Throws(BadOpen::class)
-    fun sendSms(number: String, text: String): JSONObject {
-        if (checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
-            throw BadOpen("SEND_SMS permission is not granted; grant 短信 in the Freehand app's 权限 page")
-        }
-        try {
-            @Suppress("DEPRECATION")
-            val sms = if (Build.VERSION.SDK_INT >= 31) getSystemService(SmsManager::class.java) else SmsManager.getDefault()
-            val parts = sms.divideMessage(text)
-            if (parts.size > 1) sms.sendMultipartTextMessage(number, null, parts, null, null)
-            else sms.sendTextMessage(number, null, text, null, null)
-        } catch (e: SecurityException) {
-            throw BadOpen("SEND_SMS permission is not granted: ${e.message}")
-        } catch (e: Exception) {
-            throw BadOpen("SMS failed: ${e.message}")
-        }
-        return JSONObject().put("via", "pid-events").put("sms_to", number).put("chars", text.length)
-    }
+
 
     /** Open the dialer with the number filled in (ACTION_DIAL needs no permission). */
     @Throws(BadOpen::class)
