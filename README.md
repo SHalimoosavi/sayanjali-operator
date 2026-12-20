@@ -101,7 +101,7 @@ Confirmations (`confirm.request`) appear as a countdown overlay pill; timeout or
 
 ## Verification status
 
-- `./gradlew testDebugUnitTest`: 20 JVM tests pass — command grammar (all Android native commands), draw grammar, mapping/safety, embedded brain URL parsing, `SpeechGate` (pre-roll, click rejection, silence end, 30 s cap), and full `BrainClient` protocol round-trip against an in-test RFC 6455 WebSocket server.
+- `./gradlew testDebugUnitTest`: JVM unit tests run in CI (see the Actions tab) — command grammar (all Android native commands), draw grammar, mapping/safety, embedded brain URL parsing, `SpeechGate` (pre-roll, click rejection, silence end, 30 s cap), and full `BrainClient` protocol round-trip against an in-test RFC 6455 WebSocket server.
 - Honor BSN-AN00 (Android 17, arm64) device tests:
   - native commands verified: `alarm`, `timer`, `volume`, `brightness`, `flashlight`, `call`, `url`, `navigate`, `share`, `sms` (verified only with the earlier silent-send implementation; the composer implementation added in Phase 1 has not been verified on a device);
   - continuous conversation: Chinese audio from speakers → 3.8 s utterance auto-sent, transcribed, answered, back to Listening; second turn auto-captured without clicks;
