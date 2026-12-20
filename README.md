@@ -1,4 +1,8 @@
+> [!WARNING]
+> **Pre-release research software.** This repository is not a production-ready or security-audited Android automation product. Do not use it with sensitive accounts or for financial, messaging, purchasing, deletion, or other consequential actions. Review the source, permissions, data flows, and safety limitations before building or installing it. The Kotlin source's licensing status has not been established; do not assume the Python MIT notice licenses the Android application.
+
 # Freehand
+> Pre-release fork under active redesign. It can read the screen and perform actions on a phone: use it only on a test device. Provenance and licence status: docs/PROVENANCE.md. Security reporting: SECURITY.md.
 
 English · [中文](README.zh-CN.md)
 
@@ -19,12 +23,10 @@ Android app (Freehand) for [Freefall](https://github.com/walidboulanouar/freefal
 
 ## Build
 
-Requirements: JDK 17+, Android SDK 34 + NDK (`local.properties` points at `/usr/local/share/android-commandlinetools`), Python 3.13 (`/usr/local/bin/python3.13`), and network access on first build (Chaquopy runtime/wheels, Gradle resolves Shizuku/Vosk).
+Requirements: JDK 17, Android SDK platform 34 (set sdk.dir in local.properties or ANDROID_HOME), Python 3.13 on the build machine, and network access on the first build. Chaquopy finds the build Python via the Gradle property chaquopy.buildPython, then the environment variable CHAQUOPY_BUILD_PYTHON, then python3.13 on PATH.
 
 ```bash
-cd freefall-android
-JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home \
-  ./gradlew testDebugUnitTest assembleDebug
+./gradlew testDebugUnitTest assembleDebug
 ```
 
 - Output: `app/build/outputs/apk/debug/app-debug.apk` (package `run.freefall.android`, minSdk 29, targetSdk 34, ABIs arm64-v8a + x86_64, about 67 MB including ~20 MB Vosk native libs).
@@ -40,7 +42,7 @@ Source in `app/src/main/python/freefall/` (LICENSE included), synced to upstream
 - Android native commands emitted by the planner and executed by Kotlin via intents/system APIs (no UI tapping):
   - `alarm HH:MM ["label"] [tomorrow|daily|weekdays|weekends|mon,tue,...]`
   - `timer SECONDS ["label"]`
-  - `sms NUMBER "text"` · `call NUMBER` (dialer) · `url URL` · `navigate "place"` · `share "text"`
+  - `sms NUMBER "text"` (opens the SMS composer, the user taps Send) · `call NUMBER` (dialer) · `url URL` · `navigate "place"` · `share "text"`
   - `volume 0-100|up|down|mute` · `brightness 0-100|up|down` · `flashlight on|off`
   - `open "App"` (launcher / `CATEGORY_APP_MESSAGING` aliases, e.g. `open "短信"` → 信息);
 - Chinese voice and assistant-style chat: `say`/`done`/`label` and user-facing summaries are required in Simplified Chinese; chat/questions are answered with `say` without touching the screen; built-in English errors are localized to Chinese before TTS;
@@ -51,7 +53,7 @@ Source in `app/src/main/python/freefall/` (LICENSE included), synced to upstream
 
 Four bottom tabs: **运行** (setup check card, status, one state-machine primary button Start/Pause/Resume + Stop service, PTT, continuous conversation, wake word default on, typed input), **设置** (brain URL, embedded brain, provider/decider/stt, API keys/env), **权限** (safety mode, Drive consent, confirmations, voice playback, desktop chip toggle, permission/keep-alive list, Quick Settings tile, sensitive-app blocklist, Root/Shizuku), **日志** (live log, also `files/freefall.log`).
 
-1. Install the APK. Grant in **权限**: microphone, Freehand accessibility (can stay enabled together with GKD; on Android 13+ sideloaded installs first allow restricted settings in 系统设置 → 应用 → Freehand → ⋮), notifications (optional), overlay (only needed for bubbles/confirmations/drawings); SMS and WRITE_SETTINGS only for `sms`/`brightness`.
+1. Install the APK. Grant in **权限**: microphone, Freehand accessibility (can stay enabled together with GKD; on Android 13+ sideloaded installs first allow restricted settings in 系统设置 → 应用 → Freehand → ⋮), notifications (optional), overlay (only needed for bubbles/confirmations/drawings); WRITE_SETTINGS only for `brightness`.
 2. Fill models in **设置**: the default planner is Xiaomi MiMo `provider=mimo:mimo-v2.6-flash` (omni-modal vision; `mimo:mimo-v2.6-pro` also works), `MIMO_API_KEY=…` (built-in OpenAI-compatible base URL `https://api.xiaomimimo.com/v1`), `decider=local`, `stt=deepseek:asr` (speech still uses DeepSeek). For DeepSeek instead use `provider=deepseek:deepseek-flash`, `DEEPSEEK_API_KEY=…`. Keep the brain URL `ws://127.0.0.1:8765/v1/session`.
 3. On **运行** tap **开始**:
    - with the accessibility service connected the app captures screens through `AccessibilityService.takeScreenshot` (Android 11+, borrowed from MuseDive) and skips the MediaProjection prompt;
@@ -99,9 +101,9 @@ Confirmations (`confirm.request`) appear as a countdown overlay pill; timeout or
 
 ## Verification status
 
-- `./gradlew testDebugUnitTest`: 20 JVM tests pass — command grammar (all Android native commands), draw grammar, mapping/safety, embedded brain URL parsing, `SpeechGate` (pre-roll, click rejection, silence end, 30 s cap), and full `BrainClient` protocol round-trip against an in-test RFC 6455 WebSocket server.
+- `./gradlew testDebugUnitTest`: JVM unit tests run in CI (see the Actions tab) — command grammar (all Android native commands), draw grammar, mapping/safety, embedded brain URL parsing, `SpeechGate` (pre-roll, click rejection, silence end, 30 s cap), and full `BrainClient` protocol round-trip against an in-test RFC 6455 WebSocket server.
 - Honor BSN-AN00 (Android 17, arm64) device tests:
-  - native commands verified: `alarm`, `timer`, `volume`, `brightness`, `flashlight`, `call`, `url`, `navigate`, `share`, `sms` (fails cleanly before permission, submits after; no real SMS sent);
+  - native commands verified: `alarm`, `timer`, `volume`, `brightness`, `flashlight`, `call`, `url`, `navigate`, `share`, `sms` (verified only with the earlier silent-send implementation; the composer implementation added in Phase 1 has not been verified on a device);
   - continuous conversation: Chinese audio from speakers → 3.8 s utterance auto-sent, transcribed, answered, back to Listening; second turn auto-captured without clicks;
   - offline wake word: saying 「小爱同学」 → `语音唤醒：听到「小爱同学」` → TTS 「在」 → auto-listen one utterance → brain reply spoken → back to `语音唤醒已就绪`;
   - Chinese TTS: `com.hihonor.voiceengine`, language `zho`; Chinese localized errors/results (e.g. 「尝试了10轮仍未完成，已停止」);
@@ -122,7 +124,7 @@ Confirmations (`confirm.request`) appear as a countdown overlay pill; timeout or
 - Root `input text` is ASCII/digits only; Unicode needs Shizuku UiAutomation or accessibility/paste.
 - No `freefall mcp` command or self-updater; remote brain lacks Android native commands.
 - Updating `app/src/main/python/freefall` from `freefall-src/src/freefall` requires re-applying Android patches to `brain/loop.py`, `brain/prompt.py`, `commands.py`, `platforms.py`, `safety/gate.py`, `server/session.py`.
-- `sms` has no delivery receipt (1000-char limit); `brightness` writes value before manual mode; `timer`/`alarm` UI depends on the clock app; `open` aliases cover common system apps only.
+- `sms` only opens the composer, so there is no delivery receipt (1000-char limit); `brightness` writes value before manual mode; `timer`/`alarm` UI depends on the clock app; `open` aliases cover common system apps only.
 - Fixed issues worth knowing: 512-frame mapping ring avoids `no_frame_mapping`; planner told to use `open "App"` instead of launcher clicks; 5 no-change turns stop as `stuck`; IME-covered taps click the underlying control; desktop chip hidden by default with a 权限 toggle.
 
 ## Layout

@@ -17,7 +17,7 @@ One command per line; a line is executed as soon as its newline arrives.
     alarm HH:MM ["label"] [tomorrow|daily|weekdays|weekends|mon,tue,...]
                          (Android client: set an alarm through the system clock)
     timer SECONDS ["label"]  (Android client: set a countdown timer)
-    sms NUMBER "text"    (Android client: send an SMS)
+    sms NUMBER "text"    (Android client: open the SMS composer; the user taps Send)
     call NUMBER          (Android client: open the dialer with the number)
     url URL              (Android client: open a web page)
     volume 0-100|up|down|mute     brightness 0-100|up|down

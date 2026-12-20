@@ -40,6 +40,7 @@ import run.freefall.android.core.BrainClient
 import run.freefall.android.core.BrainListener
 import run.freefall.android.core.CommandResult
 import run.freefall.android.core.Commands
+import run.freefall.android.core.ConfirmationPolicy
 import run.freefall.android.core.DisplayInfo
 import run.freefall.android.core.ElementEntry
 import run.freefall.android.core.ElementTable
@@ -439,6 +440,9 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
         val attached = ov.attach()
         overlay = ov
         if (attached) ov.setLabel("Idle", null)
+        if (prefs.confirmations && !attached) {
+            AgentBus.log("Overlay permission is missing: actions that need confirmation will be denied until it is granted.")
+        }
 
         val (w, h) = ScreenCapture.screenSize(this)
         screenW = w
@@ -528,7 +532,7 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
                         if (ok) {
                             AgentBus.log("内置 brain 已就绪，连接 $url（模式 ${mode.wire}，能力 ${caps.joinToString(",")}）")
                             updateNotification("正在连接 $url")
-                            c.connect(mode, consent, confirmations = attached && prefs.confirmations, ownerToken = ownerToken)
+                            c.connect(mode, consent, confirmations = ConfirmationPolicy.sessionFlag(prefs.confirmations), ownerToken = ownerToken)
                         } else {
                             failAndStop("内置 brain 启动失败：${err ?: "未知错误"}")
                         }
@@ -541,7 +545,7 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
             }
             AgentBus.log("连接 $url（模式 ${mode.wire}，能力 ${caps.joinToString(",")}）")
             updateNotification("正在连接 $url")
-            c.connect(mode, consent, confirmations = attached && prefs.confirmations)
+            c.connect(mode, consent, confirmations = ConfirmationPolicy.sessionFlag(prefs.confirmations))
         }
     }
 
@@ -1391,10 +1395,10 @@ class FreefallService : Service(), BrainListener, ScreenCapture.Listener, Freefa
     override fun onConfirmRequest(confirmId: String, summary: String, countdownS: Double) {
         AgentBus.log("请求确认：$summary")
         val ov = overlay
-        if (ov != null && ov.isAttached) {
+        if (ov != null && ConfirmationPolicy.route(ov.isAttached) == ConfirmationPolicy.Route.ASK_USER) {
             ov.showConfirm(confirmId, summary, countdownS)
         } else {
-            // No overlay to ask with: the protocol default is deny.
+            AgentBus.log("Confirmation denied because the overlay permission is missing: $summary")
             client?.sendConfirmReply(confirmId, false)
         }
     }
