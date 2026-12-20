@@ -1,3 +1,5 @@
+# Third-party notices
+
 The Licence column is filled only from metadata that was actually read; otherwise it says "Not verified".
 
 | Name | Version | Used for | Licence |
@@ -5,7 +7,7 @@ The Licence column is filled only from metadata that was actually read; otherwis
 | OkHttp | 4.12.0 | Android HTTP/WebSocket client | Not verified |
 | Shizuku api | 13.1.5 | Shizuku integration | Not verified |
 | Shizuku provider | 13.1.5 | Shizuku integration | Not verified |
-| Vosk Android | 0.3.75 | On-device speech recognition | Not verified |
+| Vosk Android | 0.3.75 | Offline wake-word recognition | Not verified |
 | ML Kit text-recognition | 16.0.1 | On-device text recognition | Not verified |
 | ML Kit text-recognition-chinese | 16.0.1 | On-device Chinese text recognition | Not verified |
 | Chaquopy Gradle plugin | 17.2.0 | Embedded Python build/runtime integration | Not verified |
